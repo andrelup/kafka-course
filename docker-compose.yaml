@@ -3,7 +3,7 @@ services:
     image: confluentinc/cp-kafka:7.8.3
     container_name: kafka
     ports:
-      - "9092:9092"
+      - "127.0.0.1:9092:9092"
 
     environment:
       KAFKA_KRAFT_MODE: 'true'
@@ -34,14 +34,14 @@ services:
     image: apache/nifi:2.6.0
     container_name: nifi
     ports:
-      - "8443:8443"   # NiFi web UI
-      - "8081:8081"   # HTTP endpoint where IoT devices send their readings
+      - "127.0.0.1:8443:8443"   # NiFi web UI
+      - "127.0.0.1:8081:8081"   # HTTP endpoint where IoT devices send their readings
     environment:
       NIFI_WEB_HTTPS_PORT: 8443
       NIFI_WEB_PROXY_HOST: localhost:8443
-      # Local development login (password needs at least 12 characters)
+      # Login read from .env (copy .env.example; password needs at least 12 characters)
       SINGLE_USER_CREDENTIALS_USERNAME: ${NIFI_USERNAME:-admin}
-      SINGLE_USER_CREDENTIALS_PASSWORD: ${NIFI_PASSWORD:-streamstore123}
+      SINGLE_USER_CREDENTIALS_PASSWORD: ${NIFI_PASSWORD:?Set NIFI_PASSWORD in .env (see .env.example)}
     volumes:
       - nifi_conf:/opt/nifi/nifi-current/conf
       - nifi_state:/opt/nifi/nifi-current/state
@@ -57,7 +57,7 @@ services:
     image: confluentinc/cp-kafka-connect:7.8.3
     container_name: connect
     ports:
-      - "8083:8083"   # Kafka Connect REST API
+      - "127.0.0.1:8083:8083"   # Kafka Connect REST API
     environment:
       CONNECT_BOOTSTRAP_SERVERS: kafka:29092
       CONNECT_REST_ADVERTISED_HOST_NAME: connect

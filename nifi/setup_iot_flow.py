@@ -9,15 +9,27 @@ Run once, with the containers up:  python nifi/setup_iot_flow.py
 import json
 import os
 import ssl
+import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
+def load_dotenv(path=Path(__file__).resolve().parent.parent / ".env"):
+    """Read KEY=VALUE lines from the project's .env without overriding real env vars."""
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                os.environ.setdefault(key.strip(), value.strip())
+
+
+load_dotenv()
 BASE = "https://localhost:8443/nifi-api"
 USER = os.getenv("NIFI_USERNAME", "admin")
-PASSWORD = os.getenv("NIFI_PASSWORD", "streamstore123")
+PASSWORD = os.getenv("NIFI_PASSWORD") or sys.exit("Set NIFI_PASSWORD in .env (see .env.example)")
 KAFKA_BOOTSTRAP = "kafka:29092"   # internal Docker listener
 TOPIC = "iot.measurements"
 GROUP_NAME = "IoT ingestion"
