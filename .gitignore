@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+
+# Data written by the demo pipelines
+nifi_output/
+connect_output/
+
+# Personal IDE state
+.idea/workspace.xml
