@@ -81,7 +81,7 @@ def fetch(pins=PINS, root=SDM_DIR):
         for name, m in MODELS.items()
     }
     (root / "manifest.json").write_text(json.dumps({"files": files, "models": models}, indent=2) + "\n",
-                                        encoding="utf-8")
+                                        encoding="utf-8", newline="\n")
     print(f"{len(files)} files written under {root}")
 
 

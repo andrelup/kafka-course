@@ -50,6 +50,9 @@ class FetchSdmTest(unittest.TestCase):
                 url = ref.split("#", 1)[0]
                 self.assertIn(url, known, f"{path.name} references {url}")
 
+    def test_manifest_uses_lf_line_endings(self):
+        self.assertNotIn(b"\r\n", (SDM_DIR / "manifest.json").read_bytes())
+
     def test_all_seven_models_in_manifest(self):
         self.assertEqual(sorted(load_json(SDM_DIR / "manifest.json")["models"]), sorted([
             "AirQualityObserved", "DeviceMeasurement", "IndoorEnvironmentObserved", "InventoryItem",
