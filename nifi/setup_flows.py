@@ -2,7 +2,9 @@
 
   <participant>   root group bound to the Parameter Context <participant>
     Kafka, SDM schema registry (one official schema per model), device registry
-    one child group per source flow (FLOWS)
+    one child group per source flow (FLOWS):
+      IoT HTTP      ListenHTTP #{iot.port}/iot, vendor A -> IndoorEnvironmentObserved,
+                    vendor B -> AirQualityObserved
 
 Everything that changes between participants (participant id, listening ports, database names,
 topic names) comes from the Parameter Context (#{...}), so the flows are the same for all of them.
@@ -22,19 +24,81 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))   # repo root: participants, sdm, nifi
 
-from nifi.nifi_api import Group, call, create_parameter_context, delete_parameter_context, login, wait
+from nifi.nifi_api import (EVALUATE_JSON_PATH, Group, call, create_parameter_context, delete_parameter_context,
+                           login, wait)
 from participants import load_participants
 from sdm.bundle import bundle_schema, model_types
 
 LEGACY_GROUPS = ("IoT ingestion", "OPC-UA ingestion", "ERP ingestion (PostgreSQL)",
                  "Inventory ingestion (MongoDB)")
 
+LISTEN_HTTP = "org.apache.nifi.processors.standard.ListenHTTP"
+ROUTE_ON_ATTRIBUTE = "org.apache.nifi.processors.standard.RouteOnAttribute"
+LOOKUP_ATTRIBUTE = "org.apache.nifi.processors.standard.LookupAttribute"
+
 # Ids of the controller services every source flow shares, created at the participant group level
 Services = namedtuple("Services", "kafka schemas devices")
 
+# HTTP vendor formats (spec 7.1): (route relationship, attribute with the device id, SDM type, Jolt 1 spec)
+IOT_VENDORS = (
+    ("vendor-a", "vendor.a.id", "IndoorEnvironmentObserved", "iot-vendor-a.kv.jolt.json"),
+    ("vendor-b", "vendor.b.id", "AirQualityObserved", "iot-vendor-b.kv.jolt.json"),
+)
+
+
+# --------------------------------------------------------------------------- source flows
+
+def iot_http_flow(g: Group, services: Services) -> None:
+    """HTTP sensors: read the vendor fields, route by vendor, add the location from the device registry,
+    Jolt 1 to SDM key-values, then the common SDM tail. Every way out but the curated topic is quarantine."""
+    quarantine = g.quarantine(services.kafka, 1300, 500)   # this flow feeds all four reasons
+    listen = g.processor(LISTEN_HTTP, "Receive device readings (HTTP)", 0, 0, {
+        "Listening Port": "#{iot.port}",
+        "Base Path": "iot",
+    })
+    entry = g.entry("iot-http", 0, 200)
+    fields = g.processor(EVALUATE_JSON_PATH, "Read the vendor fields", 0, 500, {
+        "Destination": "flowfile-attribute",
+        "+vendor.a.id": "$.id",
+        "+vendor.a.type": "$.type",
+        "+vendor.b.id": "$.deviceId",
+        "+vendor.b.kind": "$.kind",
+    })
+    route = g.processor(ROUTE_ON_ATTRIBUTE, "Route by vendor", 0, 650, {
+        "Routing Strategy": "Route to Property name",
+        "+vendor-a": "${vendor.a.type:equals('temperature')}",
+        "+vendor-b": "${vendor.b.kind:equals('air_quality')}",
+    })
+    g.chain(listen, "success", entry)
+    g.chain(g.entry_out(entry), "matched", fields, "matched", route)
+    g.connect(g.entry_out(entry), quarantine["invalid-json"], ["unmatched"])   # empty body
+    g.connect(fields, quarantine["invalid-json"], ["failure"])                 # not JSON
+    # with Destination = flowfile-attribute a missing field is an empty attribute, not "unmatched";
+    # it is routed anyway so that nothing can be dropped
+    g.connect(fields, quarantine["mapping-failed"], ["unmatched"])
+    g.connect(route, quarantine["mapping-failed"], ["unmatched"])              # no known vendor format
+
+    for i, (vendor, id_attribute, model_type, spec) in enumerate(IOT_VENDORS):
+        x = i * 450
+        lookup = g.processor(LOOKUP_ATTRIBUTE, f"Look up the device location ({vendor})", x, 850, {
+            "Lookup Service": services.devices,
+            "Include Empty Values": "false",   # with "true" a missing key counts as matched
+            "+device.lon": f"${{{id_attribute}}}.lon",
+            "+device.lat": f"${{{id_attribute}}}.lat",
+        })
+        to_sdm = g.jolt(f"{vendor} to {model_type} key-values", spec, x, 1000)
+        tail = g.sdm_tail(model_type, services.schemas, services.kafka, quarantine, x, 1150)
+        g.chain(route, vendor, lookup, "matched", to_sdm, "success", tail)
+        g.connect(lookup, quarantine["unknown-device"], ["unmatched"])
+        g.connect(lookup, quarantine["mapping-failed"], ["failure"])
+        g.connect(to_sdm, quarantine["mapping-failed"], ["failure"])
+
+
 # Source flows, one child group each: (group name, build function).
 # build(group: Group, services: Services) adds the processors of one source to its child group.
-FLOWS = []
+FLOWS = [
+    ("IoT HTTP", iot_http_flow),
+]
 
 
 # --------------------------------------------------------------------------- group lifecycle

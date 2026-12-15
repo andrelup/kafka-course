@@ -1,0 +1,34 @@
+[
+  {
+    "operation": "shift",
+    "spec": {
+      "id": "id",
+      "type": "type",
+      "location": {
+        "#GeoProperty": "location.type",
+        "@": "location.value"
+      },
+      "temperature": {
+        "#Property": "temperature.type",
+        "@": "temperature.value",
+        "#CEL": "temperature.unitCode",
+        "@(1,dateObserved)": "temperature.observedAt"
+      },
+      "relativeHumidity": {
+        "#Property": "relativeHumidity.type",
+        "@": "relativeHumidity.value",
+        "@(1,dateObserved)": "relativeHumidity.observedAt"
+      },
+      "*": {
+        "#Property": "&1.type",
+        "@": "&1.value"
+      }
+    }
+  },
+  {
+    "operation": "default",
+    "spec": {
+      "@context": ["@@SDM_CONTEXT@@", "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.8.jsonld"]
+    }
+  }
+]
