@@ -18,6 +18,9 @@ from pymongo import MongoClient
 from participants import get_participant
 
 KAFKA = "localhost:9092"
+# IPv4 only: on Windows a first attempt over IPv6 (::1) makes requests such as get_watermark_offsets
+# fail with "Broker transport failure" instead of waiting for the IPv4 connection
+KAFKA_CONFIG = {"bootstrap.servers": KAFKA, "broker.address.family": "v4"}
 # 127.0.0.1 avoids the IPv6 attempt of localhost on Windows (+2 s); the Host header avoids 400 Invalid SNI
 NIFI_CONFIG_URL = "https://127.0.0.1:8443/nifi-api/access/config"
 NIFI_HOST_HEADER = "localhost:8443"
@@ -44,7 +47,7 @@ Message = namedtuple("Message", "key value headers")
 def require_stack() -> None:
     """Skip the test when Kafka or NiFi is not reachable."""
     try:
-        AdminClient({"bootstrap.servers": KAFKA}).list_topics(timeout=10)
+        AdminClient(KAFKA_CONFIG).list_topics(timeout=10)
     except Exception as e:
         raise unittest.SkipTest(f"Kafka is not reachable on {KAFKA}: {e}")
     insecure = ssl.create_default_context()  # NiFi uses a self-signed certificate (local call only)
@@ -103,8 +106,8 @@ class TopicWatcher:
         self.consumer = None
 
     def __enter__(self):
-        admin = AdminClient({"bootstrap.servers": KAFKA})
-        self.consumer = Consumer({"bootstrap.servers": KAFKA, "group.id": f"e2e-{time.time_ns()}",
+        admin = AdminClient(KAFKA_CONFIG)
+        self.consumer = Consumer({**KAFKA_CONFIG, "group.id": f"e2e-{time.time_ns()}",
                                   "enable.auto.commit": False})
         topic_meta = admin.list_topics(self.topic, timeout=10).topics.get(self.topic)
         if topic_meta is None or topic_meta.error is not None:
