@@ -1,8 +1,9 @@
 import copy
+import json
 import unittest
 
 from sdm.bundle import context_url, model_types
-from sdm.check_curated import attribute_kinds, check_entity, to_key_values
+from sdm.check_curated import attribute_kinds, check_entity, check_message, to_key_values
 from tests.unit.sdm_samples import VALID
 
 CORE_CONTEXT = "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.8.jsonld"
@@ -109,6 +110,34 @@ class CheckCuratedTest(unittest.TestCase):
             with self.subTest(model_type):
                 entity = normalize(VALID[model_type])
                 self.assertEqual(check_entity(entity, participant="org-a"), [])
+
+
+class CheckMessageTest(unittest.TestCase):
+    def test_valid_message_has_no_problems(self):
+        label, problems = check_message(b"k", json.dumps(SPEC_EXAMPLE).encode(), participant="org-a")
+        self.assertEqual((label, problems), (SPEC_EXAMPLE["id"], []))
+
+    def test_null_value_is_reported_with_the_key(self):
+        label, problems = check_message(b"urn:x", None)
+        self.assertEqual(label, "urn:x")
+        self.assertEqual(len(problems), 1)
+
+    def test_null_key_and_value(self):
+        label, problems = check_message(None, None)
+        self.assertEqual(label, "(no key)")
+        self.assertEqual(len(problems), 1)
+
+    def test_invalid_json_is_reported(self):
+        _, problems = check_message(b"k", b"{truncated")
+        self.assertTrue(any("JSON" in p for p in problems), problems)
+
+    def test_json_array_is_reported(self):
+        _, problems = check_message(b"k", b"[1, 2]")
+        self.assertTrue(any("list" in p for p in problems), problems)
+
+    def test_missing_type_is_reported(self):
+        _, problems = check_message(b"k", b'{"id": "urn:x"}')
+        self.assertNotEqual(problems, [])
 
 
 if __name__ == "__main__":

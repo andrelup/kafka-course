@@ -137,8 +137,22 @@ def check_entity(entity, participant=None):
     return problems
 
 
+def check_message(key, value, participant=None):
+    """Problems of one Kafka record (raw key/value bytes, either may be None) as (label, problems)."""
+    label = key.decode("utf-8", errors="replace") if key else "(no key)"
+    if value is None:
+        return label, ["empty value (tombstone)"]
+    try:
+        entity = json.loads(value)
+    except ValueError as exc:
+        return label, [f"not valid JSON: {exc}"]
+    if not isinstance(entity, dict):
+        return label, [f"JSON is a {type(entity).__name__}, expected an object"]
+    return entity.get("id") or label, check_entity(entity, participant=participant)
+
+
 def main():
-    from confluent_kafka import Consumer
+    from confluent_kafka import Consumer, KafkaError
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--participant", required=True)
@@ -154,22 +168,24 @@ def main():
     try:
         while (args.limit is None or total < args.limit) and time.monotonic() - last_message < IDLE_SECONDS:
             msg = consumer.poll(1.0)
-            if msg is None or msg.error():
+            if msg is None:
+                continue
+            if msg.error():
+                if msg.error().code() != KafkaError._PARTITION_EOF:
+                    print(f"kafka error: {msg.error()}", file=sys.stderr)
                 continue
             last_message = time.monotonic()
             total += 1
-            try:
-                entity = json.loads(msg.value())
-                problems = check_entity(entity, participant=args.participant)
-                label = entity.get("id")
-            except (ValueError, AttributeError) as exc:
-                problems, label = [f"not a JSON object: {exc}"], msg.key()
+            label, problems = check_message(msg.key(), msg.value(), participant=args.participant)
             if problems:
                 bad += 1
                 print(f"{label}: " + "; ".join(problems))
     finally:
         consumer.close()
     print(f"checked {total} entities, {bad} non-conforming")
+    if total == 0:
+        print(f"error: no messages read from {args.participant}.curated", file=sys.stderr)
+        return 1
     return 1 if bad else 0
 
 
