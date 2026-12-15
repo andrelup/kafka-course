@@ -24,8 +24,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))   # repo root: participants, sdm, nifi
 
-from nifi.nifi_api import (EVALUATE_JSON_PATH, Group, call, create_parameter_context, delete_parameter_context,
-                           login, wait)
+from nifi.nifi_api import (EVALUATE_JSON_PATH, UPDATE_ATTRIBUTE, Group, call, create_parameter_context,
+                           delete_parameter_context, login, wait)
 from participants import load_participants
 from sdm.bundle import bundle_schema, model_types
 
@@ -64,10 +64,12 @@ def iot_http_flow(g: Group, services: Services) -> None:
         "+vendor.b.id": "$.deviceId",
         "+vendor.b.kind": "$.kind",
     })
+    # The two rules exclude each other: "Route to Property name" sends a copy to every rule that matches,
+    # so a body with both vendor fields would become two inputs. It goes to unmatched (mapping-failed) once.
     route = g.processor(ROUTE_ON_ATTRIBUTE, "Route by vendor", 0, 650, {
         "Routing Strategy": "Route to Property name",
-        "+vendor-a": "${vendor.a.type:equals('temperature')}",
-        "+vendor-b": "${vendor.b.kind:equals('air_quality')}",
+        "+vendor-a": "${vendor.a.type:equals('temperature'):and(${vendor.b.kind:equals('air_quality'):not()})}",
+        "+vendor-b": "${vendor.b.kind:equals('air_quality'):and(${vendor.a.type:equals('temperature'):not()})}",
     })
     g.chain(listen, "success", entry)
     g.chain(g.entry_out(entry), "matched", fields, "matched", route)
@@ -80,15 +82,19 @@ def iot_http_flow(g: Group, services: Services) -> None:
 
     for i, (vendor, id_attribute, model_type, spec) in enumerate(IOT_VENDORS):
         x = i * 450
-        lookup = g.processor(LOOKUP_ATTRIBUTE, f"Look up the device location ({vendor})", x, 850, {
+        # from here on the expected model is known, also for unknown-device and Jolt 1 failures
+        model = g.processor(UPDATE_ATTRIBUTE, f"Expected model: {model_type} ({vendor})", x, 800, {
+            "+quarantine.model": model_type,
+        })
+        lookup = g.processor(LOOKUP_ATTRIBUTE, f"Look up the device location ({vendor})", x, 950, {
             "Lookup Service": services.devices,
             "Include Empty Values": "false",   # with "true" a missing key counts as matched
             "+device.lon": f"${{{id_attribute}}}.lon",
             "+device.lat": f"${{{id_attribute}}}.lat",
         })
-        to_sdm = g.jolt(f"{vendor} to {model_type} key-values", spec, x, 1000)
-        tail = g.sdm_tail(model_type, services.schemas, services.kafka, quarantine, x, 1150)
-        g.chain(route, vendor, lookup, "matched", to_sdm, "success", tail)
+        to_sdm = g.jolt(f"{vendor} to {model_type} key-values", spec, x, 1100)
+        tail = g.sdm_tail(model_type, services.schemas, services.kafka, quarantine, x, 1250)
+        g.chain(route, vendor, model, "success", lookup, "matched", to_sdm, "success", tail)
         g.connect(lookup, quarantine["unknown-device"], ["unmatched"])
         g.connect(lookup, quarantine["mapping-failed"], ["failure"])
         g.connect(to_sdm, quarantine["mapping-failed"], ["failure"])

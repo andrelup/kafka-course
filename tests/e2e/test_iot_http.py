@@ -116,7 +116,9 @@ class IotHttpTest(unittest.TestCase):
 
     def test_unregistered_device_is_quarantined(self):
         body = encode({"id": "TEMP-999", "type": "temperature", "temp": 21.5, "hum": 48.0, "ts": unique_ts()})
-        self.assert_quarantine(self.quarantined(body), "unknown-device")
+        msg = self.quarantined(body)
+        self.assert_quarantine(msg, "unknown-device")
+        self.assertEqual(msg.headers.get("quarantine.model"), "IndoorEnvironmentObserved")
 
     def test_empty_body_is_quarantined(self):
         msg = self.quarantined(b"", match=lambda m: not m.value and m.headers.get("quarantine.source") == "iot-http")
@@ -134,6 +136,22 @@ class IotHttpTest(unittest.TestCase):
     def test_unknown_vendor_type_is_quarantined(self):
         body = encode({"id": "TEMP-001", "type": "humidity", "hum": 50, "ts": unique_ts()})
         self.assert_quarantine(self.quarantined(body), "mapping-failed")
+
+    def test_ambiguous_vendor_is_quarantined_once(self):
+        # both vendor formats in one body, with registered ids: it must not become two inputs
+        ts = unique_ts()
+        body = encode({"id": "TEMP-001", "type": "temperature", "temp": 21.5, "hum": 48.0, "ts": ts,
+                       "deviceId": "AQ-001", "kind": "air_quality", "readings": {"pm25": 23, "no2": 41},
+                       "timestamp": ts})
+        same_body = lambda m: m.value == body.decode("utf-8")
+        keys = {f"{INDOOR}:TEMP-001", f"{AIR_QUALITY}:AQ-001"}
+        with TopicWatcher(QUARANTINE) as quarantine, TopicWatcher(CURATED) as curated:
+            self.send(body)
+            self.assert_quarantine(quarantine.wait_for(same_body), "mapping-failed")
+            with self.assertRaisesRegex(AssertionError, "no matching message"):   # no entity of either type
+                curated.wait_for(lambda m: m.key in keys and as_json(m)["dateObserved"]["value"] == ts, timeout=5)
+            with self.assertRaisesRegex(AssertionError, "no matching message"):   # no second copy
+                quarantine.wait_for(same_body, timeout=2)
 
     def test_special_characters_survive_quarantine(self):
         # ReplaceText and Expression Language must not touch $1, \ or ${x}
