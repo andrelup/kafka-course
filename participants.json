@@ -1,0 +1,28 @@
+{
+  "org-a": {
+    "iot_port": 8081,
+    "opcua_agent_port": 8082,
+    "opcua_server_port": 4840,
+    "erp_database": "erp_org_a",
+    "inventory_database": "inventory_org_a",
+    "devices": {
+      "AQ-001": [-3.7038, 40.4168],
+      "TEMP-001": [-3.6900, 40.4200],
+      "TEMP-002": [-3.7100, 40.4100],
+      "TEMP-003": [-3.6950, 40.4250]
+    }
+  },
+  "org-b": {
+    "iot_port": 8091,
+    "opcua_agent_port": 8092,
+    "opcua_server_port": 4841,
+    "erp_database": "erp_org_b",
+    "inventory_database": "inventory_org_b",
+    "devices": {
+      "AQ-001": [2.1734, 41.3851],
+      "TEMP-001": [2.1600, 41.3900],
+      "TEMP-002": [2.1800, 41.3800],
+      "TEMP-003": [2.1650, 41.3950]
+    }
+  }
+}
