@@ -3,7 +3,8 @@ import json
 import unittest
 
 from sdm.bundle import context_url, model_types
-from sdm.check_curated import attribute_kinds, check_entity, check_message, to_key_values
+from sdm.check_curated import attribute_kinds, check_entity, check_message, pending_partitions, printable, \
+    should_stop, to_key_values
 from tests.unit.sdm_samples import VALID
 
 CORE_CONTEXT = "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.8.jsonld"
@@ -138,6 +139,44 @@ class CheckMessageTest(unittest.TestCase):
     def test_missing_type_is_reported(self):
         _, problems = check_message(b"k", b'{"id": "urn:x"}')
         self.assertNotEqual(problems, [])
+
+
+class TerminationTest(unittest.TestCase):
+    ENDS = {("t", 0): (0, 5), ("t", 1): (0, 0), ("t", 2): (3, 8)}
+
+    def test_empty_partition_is_never_pending(self):
+        self.assertEqual(pending_partitions(self.ENDS, {}), [("t", 0), ("t", 2)])
+
+    def test_partition_done_at_its_end_offset(self):
+        self.assertEqual(pending_partitions(self.ENDS, {("t", 0): 5, ("t", 2): 7}), [("t", 2)])
+        self.assertEqual(pending_partitions(self.ENDS, {("t", 0): 5, ("t", 2): 8}), [])
+
+    def test_stops_when_nothing_pending_even_if_messages_keep_coming(self):
+        self.assertTrue(should_stop(10, None, [], 0))
+
+    def test_keeps_going_while_partitions_are_pending(self):
+        self.assertFalse(should_stop(10, None, [("t", 0)], 5))
+
+    def test_waits_for_assignment(self):
+        self.assertFalse(should_stop(0, None, None, 5))
+
+    def test_stops_at_limit(self):
+        self.assertTrue(should_stop(3, 3, [("t", 0)], 0))
+        self.assertFalse(should_stop(2, 3, [("t", 0)], 0))
+
+    def test_stops_without_progress(self):
+        self.assertTrue(should_stop(0, None, None, 30))
+
+
+class PrintableTest(unittest.TestCase):
+    def test_control_characters_are_escaped(self):
+        text = printable("urn:x\x1b[31m\nforged line")
+        self.assertNotIn("\x1b", text)
+        self.assertNotIn("\n", text)
+        self.assertIn("\\x1b[31m", text)
+
+    def test_normal_text_is_unchanged(self):
+        self.assertEqual(printable("urn:ngsi-ld:Café:org-a:1"), "urn:ngsi-ld:Café:org-a:1")
 
 
 if __name__ == "__main__":
