@@ -18,7 +18,9 @@ from pymongo import MongoClient
 from participants import get_participant
 
 KAFKA = "localhost:9092"
-NIFI_CONFIG_URL = "https://localhost:8443/nifi-api/access/config"
+# 127.0.0.1 avoids the IPv6 attempt of localhost on Windows (+2 s); the Host header avoids 400 Invalid SNI
+NIFI_CONFIG_URL = "https://127.0.0.1:8443/nifi-api/access/config"
+NIFI_HOST_HEADER = "localhost:8443"
 
 
 def load_dotenv(path=Path(__file__).resolve().parent.parent.parent / ".env"):
@@ -49,7 +51,8 @@ def require_stack() -> None:
     insecure.check_hostname = False
     insecure.verify_mode = ssl.CERT_NONE
     try:
-        urllib.request.urlopen(NIFI_CONFIG_URL, timeout=10, context=insecure).close()
+        request = urllib.request.Request(NIFI_CONFIG_URL, headers={"Host": NIFI_HOST_HEADER})
+        urllib.request.urlopen(request, timeout=10, context=insecure).close()
     except urllib.error.HTTPError:
         pass  # NiFi answered (it may require a login): it is up
     except Exception as e:
