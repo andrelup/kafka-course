@@ -35,7 +35,10 @@ def load_dotenv(path=HERE.parent / ".env"):
 
 
 load_dotenv()
-BASE = "https://localhost:8443/nifi-api"
+# 127.0.0.1, not localhost: on Windows localhost tries IPv6 first (+2 s per request). Without the
+# localhost Host header NiFi rejects a request sent to the IP address (400 Invalid SNI).
+BASE = "https://127.0.0.1:8443/nifi-api"
+HOST_HEADER = "localhost:8443"
 USER = os.getenv("NIFI_USERNAME", "admin")
 PASSWORD = os.getenv("NIFI_PASSWORD") or sys.exit("Set NIFI_PASSWORD in .env (see .env.example)")
 KAFKA_BOOTSTRAP = "kafka:29092"   # internal Docker listener
@@ -66,7 +69,7 @@ QUARANTINE_AT = """${now():format("yyyy-MM-dd'T'HH:mm:ss'Z'", "GMT")}"""
 # --------------------------------------------------------------------------- REST helpers
 
 def call(method, path, token=None, body=None, form=None):
-    headers, data = {}, None
+    headers, data = {"Host": HOST_HEADER}, None
     if token:
         headers["Authorization"] = f"Bearer {token}"
     if body is not None:
@@ -93,7 +96,7 @@ def login():
             return call("POST", "/access/token", form={"username": USER, "password": PASSWORD})
         except (SystemExit, OSError):
             time.sleep(5)
-    raise SystemExit("NiFi is not reachable on https://localhost:8443")
+    raise SystemExit(f"NiFi is not reachable on {BASE}")
 
 
 def wait(check, what, timeout=60):
@@ -302,9 +305,10 @@ class Group:
         """The ExtractText of an entry: "matched" goes on, "unmatched" (empty body) → quarantine invalid-json."""
         return self._entry_outputs[entry["id"]]
 
-    def quarantine(self, kafka_id: str, x, y) -> dict:
+    def quarantine(self, kafka_id: str, x, y, *, reasons=tuple(QUARANTINE_ERRORS)) -> dict:
         """Quarantine lane: {reason: UpdateAttribute}. Each one sets the quarantine.* attributes, then the
-        original body is restored and published to #{participant.id}.cuarentena with those headers."""
+        original body is restored and published to #{participant.id}.cuarentena with those headers.
+        Pass only the `reasons` the flow feeds: NiFi marks an UpdateAttribute with no input as invalid."""
         restore = self.processor(REPLACE_TEXT, "Restore the original body", x, y + 200, {
             "Replacement Strategy": "Always Replace",
             "Evaluation Mode": "Entire text",
@@ -313,15 +317,15 @@ class Group:
         publish = self.publish(kafka_id, "#{participant.id}.cuarentena", x, y + 400,
                                header_pattern=r"quarantine\..*")
         self.connect(restore, publish, ["success", "failure"])
-        reasons = {}
-        for i, (reason, errors) in enumerate(QUARANTINE_ERRORS.items()):
-            reasons[reason] = self.processor(UPDATE_ATTRIBUTE, f"Quarantine: {reason}", x + (i - 1) * 400, y, {
+        lane = {}
+        for i, reason in enumerate(reasons):
+            lane[reason] = self.processor(UPDATE_ATTRIBUTE, f"Quarantine: {reason}", x + (i - 1) * 400, y, {
                 "+quarantine.reason": reason,
-                "+quarantine.errors": errors,
+                "+quarantine.errors": QUARANTINE_ERRORS[reason],
                 "+quarantine.at": QUARANTINE_AT,
             })
-            self.connect(reasons[reason], restore, ["success"])
-        return reasons
+            self.connect(lane[reason], restore, ["success"])
+        return lane
 
     def sdm_tail(self, model_type: str, registry_id: str, kafka_id: str, quarantine: dict, x, y):
         """Common end of every source flow, from SDM key-values to #{participant.id}.curated:
