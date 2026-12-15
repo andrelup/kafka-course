@@ -1,0 +1,23 @@
+[
+  {
+    "operation": "shift",
+    "spec": {
+      "invoice_id": "invoiceId",
+      "invoice_number": "invoiceNumber",
+      "customer_id": "customerId",
+      "issue_date": "issueDate",
+      "due_date": "dueDate",
+      "currency": "currency",
+      "net_amount": "amounts.net",
+      "tax_amount": "amounts.tax",
+      "total_amount": "amounts.total",
+      "status": "status",
+      "created_at": "createdAt",
+      "updated_at": "updatedAt"
+    }
+  },
+  {
+    "operation": "default",
+    "spec": { "entity": "invoice", "project": "nebula", "schemaVersion": "1.0", "source": "nifi", "origin": "postgres" }
+  }
+]

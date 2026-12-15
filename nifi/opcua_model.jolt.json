@@ -1,0 +1,22 @@
+[
+  {
+    "operation": "shift",
+    "spec": {
+      "Object": "deviceId",
+      "Value": {
+        "SourceTimestamp": "observedAt",
+        "Value": "measurements.@(2,DisplayName)"
+      }
+    }
+  },
+  {
+    "operation": "default",
+    "spec": {
+      "deviceType": "opcua_machine",
+      "project": "nebula",
+      "schemaVersion": "1.0",
+      "source": "nifi",
+      "origin": "opcua"
+    }
+  }
+]

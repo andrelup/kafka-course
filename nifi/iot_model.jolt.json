@@ -21,7 +21,8 @@
     "spec": {
       "project": "nebula",
       "schemaVersion": "1.0",
-      "source": "nifi"
+      "source": "nifi",
+      "origin": "http"
     }
   }
 ]
