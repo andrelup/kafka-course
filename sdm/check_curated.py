@@ -25,7 +25,7 @@ from sdm.bundle import bundle_schema, context_url, model_types
 CORE_CONTEXT = "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.8.jsonld"
 KINDS = ("Property", "Relationship", "GeoProperty")
 NOT_ATTRIBUTES = ("id", "type", "@context")
-IDLE_SECONDS = 10
+NO_PROGRESS_SECONDS = 30
 
 
 def to_key_values(entity):
@@ -151,6 +151,25 @@ def check_message(key, value, participant=None):
     return entity.get("id") or label, check_entity(entity, participant=participant)
 
 
+def printable(text):
+    """Escape control characters so text taken from a topic cannot drive the terminal."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in str(text))
+
+
+def pending_partitions(end_offsets, next_offsets):
+    """Partitions that still have messages to read: next offset to read is below the end offset."""
+    return [tp for tp, (low, high) in end_offsets.items() if next_offsets.get(tp, low) < high]
+
+
+def should_stop(total, limit, pending, idle_seconds):
+    """Stop at --limit, when every partition reached its end offset, or after too long without progress."""
+    if limit is not None and total >= limit:
+        return True
+    if pending is not None and not pending:
+        return True
+    return idle_seconds >= NO_PROGRESS_SECONDS
+
+
 def main():
     from confluent_kafka import Consumer, KafkaError
 
@@ -161,30 +180,41 @@ def main():
     args = parser.parse_args()
 
     consumer = Consumer({"bootstrap.servers": args.bootstrap, "group.id": f"check-curated-{uuid.uuid4()}",
-                         "auto.offset.reset": "earliest", "enable.auto.commit": False})
-    consumer.subscribe([f"{args.participant}.curated"])
+                         "auto.offset.reset": "earliest", "enable.auto.commit": False,
+                         "broker.address.family": "v4"})  # v4: on Windows "localhost" tries ::1 first
+    topic = f"{args.participant}.curated"
+    consumer.subscribe([topic])
     total = bad = 0
-    last_message = time.monotonic()
+    end_offsets = None  # (topic, partition) -> (low, high), taken once the partitions are assigned
+    next_offsets = {}
+    last_progress = time.monotonic()
     try:
-        while (args.limit is None or total < args.limit) and time.monotonic() - last_message < IDLE_SECONDS:
+        while True:
+            if end_offsets is None and consumer.assignment():
+                end_offsets = {(tp.topic, tp.partition): consumer.get_watermark_offsets(tp, timeout=10)
+                               for tp in consumer.assignment()}
+            pending = None if end_offsets is None else pending_partitions(end_offsets, next_offsets)
+            if should_stop(total, args.limit, pending, time.monotonic() - last_progress):
+                break
             msg = consumer.poll(1.0)
             if msg is None:
                 continue
             if msg.error():
                 if msg.error().code() != KafkaError._PARTITION_EOF:
-                    print(f"kafka error: {msg.error()}", file=sys.stderr)
+                    print(f"kafka error: {printable(msg.error())}", file=sys.stderr)
                 continue
-            last_message = time.monotonic()
+            last_progress = time.monotonic()
+            next_offsets[(msg.topic(), msg.partition())] = msg.offset() + 1
             total += 1
             label, problems = check_message(msg.key(), msg.value(), participant=args.participant)
             if problems:
                 bad += 1
-                print(f"{label}: " + "; ".join(problems))
+                print(f"{printable(label)}: " + "; ".join(printable(p) for p in problems))
     finally:
         consumer.close()
     print(f"checked {total} entities, {bad} non-conforming")
     if total == 0:
-        print(f"error: no messages read from {args.participant}.curated", file=sys.stderr)
+        print(f"error: no messages read from {topic} (empty topic, missing topic or broker down)", file=sys.stderr)
         return 1
     return 1 if bad else 0
 
