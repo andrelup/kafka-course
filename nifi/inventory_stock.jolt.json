@@ -1,6 +1,0 @@
-[
-  {
-    "operation": "default",
-    "spec": { "entity": "productStock", "project": "nebula", "schemaVersion": "1.0", "source": "nifi", "origin": "mongodb" }
-  }
-]
