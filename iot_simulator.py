@@ -14,7 +14,7 @@ import time
 import urllib.request
 from datetime import datetime, timezone
 
-NIFI_URL = "http://localhost:8081/iot"
+NIFI_URL = "http://127.0.0.1:8081/iot"  # not "localhost": on Windows it tries IPv6 first (+2 s per request)
 
 
 def now_iso():
