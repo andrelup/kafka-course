@@ -38,6 +38,8 @@ services:
       - "127.0.0.1:8443:8443"   # NiFi web UI
       - "127.0.0.1:8081:8081"   # HTTP endpoint where IoT devices send their readings
       - "127.0.0.1:8082:8082"   # HTTP endpoint where the OPC-UA agent forwards data changes
+      - "127.0.0.1:8091:8091"   # org-b: HTTP endpoint for IoT devices
+      - "127.0.0.1:8092:8092"   # org-b: HTTP endpoint for the OPC-UA agent
     environment:
       NIFI_WEB_HTTPS_PORT: 8443
       NIFI_WEB_PROXY_HOST: localhost:8443
@@ -68,8 +70,9 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      # Runs only on first start (empty volume): creates and seeds the ERP tables
+      # Runs only on first start (empty volume): creates one ERP database per participant
       - ./db/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./db/postgres/erp.sql:/erp/erp.sql:ro   # included by init.sql, not run on its own
 
   mongo:
     image: mongo:8
@@ -81,7 +84,7 @@ services:
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?Set MONGO_PASSWORD in .env (see .env.example)}
     volumes:
       - mongo_data:/data/db
-      # Runs only on first start (empty volume): creates and seeds inventory.products
+      # Runs only on first start (empty volume): creates and seeds one inventory database per participant
       - ./db/mongo/init.js:/docker-entrypoint-initdb.d/01-init.js:ro
 
   connect:
