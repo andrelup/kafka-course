@@ -1,16 +1,15 @@
-"""Simulates the business applications that write to the corporate databases.
+"""Simulates the business applications that write to the corporate databases of one participant.
 
-Each round:
-  - a sale: new invoice + lines in the ERP (PostgreSQL) and stock taken out of the
-    inventory (MongoDB), as an ERP and a warehouse system would do;
-  - sometimes: an invoice gets paid, a customer changes its data, a new customer
+Each round, in the ERP (PostgreSQL) and the warehouse system (MongoDB):
+  - a work order is created, started, finished or cancelled (one step of its life cycle);
+  - sometimes: units are dispatched from a warehouse, a customer changes its data, a new customer
     signs up, or a product below its reorder point is restocked.
 
-NiFi picks the changes up: PostgreSQL incrementally (updated_at / line_id),
-MongoDB as a periodic stock snapshot.
+NiFi picks the changes up: PostgreSQL incrementally (updated_at), MongoDB as a periodic stock snapshot.
 
-Run:  python simulators/db_simulator.py            (forever, Ctrl+C to stop)
-      python simulators/db_simulator.py --count 5  (5 rounds and exits)
+Run:  python simulators/db_simulator.py                     (forever, Ctrl+C to stop)
+      python simulators/db_simulator.py --count 5           (5 rounds and exits)
+      python simulators/db_simulator.py --participant org-b (that participant's databases)
 """
 import argparse
 import os
@@ -18,11 +17,14 @@ import random
 import sys
 import time
 from datetime import datetime, timezone
-from decimal import Decimal
 from pathlib import Path
 
 import psycopg
 from pymongo import MongoClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))   # repo root: participants
+
+from participants import get_participant, load_participants
 
 
 def load_dotenv(path=Path(__file__).resolve().parent.parent / ".env"):
@@ -36,54 +38,70 @@ def load_dotenv(path=Path(__file__).resolve().parent.parent / ".env"):
 
 
 load_dotenv()
-PG_DSN = (f"host=localhost port=5432 dbname={os.getenv('POSTGRES_DB', 'nebula')} "
-          f"user={os.getenv('POSTGRES_USER', 'nebula')} "
-          f"password={os.getenv('POSTGRES_PASSWORD') or sys.exit('Set POSTGRES_PASSWORD in .env')}")
+POSTGRES_USER = os.getenv("POSTGRES_USER", "nebula")
+POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD") or sys.exit("Set POSTGRES_PASSWORD in .env")
 MONGO_URI = (f"mongodb://{os.getenv('MONGO_USER', 'nebula')}:"
              f"{os.getenv('MONGO_PASSWORD') or sys.exit('Set MONGO_PASSWORD in .env')}"
              "@localhost:27017/?authSource=admin")
-VAT = Decimal("0.21")
 CITIES = [("Sevilla", "41001"), ("Málaga", "29001"), ("Valladolid", "47001"), ("Murcia", "30001")]
+MACHINES = ["PRESS-01", "CONVEYOR-01"]
+PRODUCTS = ["Stamp bracket batch", "Move pallets to packing", "Press seal plates", "Sort crates for dispatch"]
 
 
 def now():
     return datetime.now(timezone.utc)
 
 
-def sale(pg, products):
-    """New invoice in the ERP and the sold units taken out of a warehouse."""
-    customer_id = pg.execute("SELECT customer_id FROM customers ORDER BY random() LIMIT 1").fetchone()[0]
-    in_stock = list(products.find({"stock.quantity": {"$gt": 0}}))
-    lines = []
-    for p in random.sample(in_stock, k=min(len(in_stock), random.randint(1, 3))):
-        wh = max(p["stock"], key=lambda s: s["quantity"])            # ship from the fullest warehouse
-        qty = min(wh["quantity"], random.randint(1, 12))
-        lines.append((p, wh["warehouse"], qty))
-    if not lines:
-        return
-    net = sum(Decimal(str(p["unitPrice"])) * qty for p, _, qty in lines)
-    tax = (net * VAT).quantize(Decimal("0.01"))
-    with pg.transaction():
-        invoice_id = pg.execute("SELECT nextval('invoices_invoice_id_seq')").fetchone()[0]
-        pg.execute("INSERT INTO invoices (invoice_id, invoice_number, customer_id, net_amount, tax_amount, total_amount) "
-                   "VALUES (%s, %s, %s, %s, %s, %s)",
-                   (invoice_id, f"F{now():%Y}-{invoice_id:06d}", customer_id, net, tax, net + tax))
-        for n, (p, _, qty) in enumerate(lines, start=1):
-            pg.execute("INSERT INTO invoice_lines (invoice_id, line_no, sku, description, quantity, unit_price) "
-                       "VALUES (%s, %s, %s, %s, %s, %s)", (invoice_id, n, p["sku"], p["name"], qty, p["unitPrice"]))
-    for p, warehouse, qty in lines:
-        products.update_one({"sku": p["sku"], "stock.warehouse": warehouse},
-                            {"$inc": {"stock.$.quantity": -qty}, "$set": {"updatedAt": now()}})
-    print(f"sale      invoice {invoice_id} for {customer_id}: {net + tax} EUR, "
-          f"{', '.join(f'{qty} x {p['sku']} from {wh}' for p, wh, qty in lines)}")
+def create_work_order(pg):
+    n = pg.execute("SELECT count(*) + 1 FROM work_orders").fetchone()[0]
+    while pg.execute("SELECT 1 FROM work_orders WHERE work_order_id = %s", (f"WO-{n:06d}",)).fetchone():
+        n += 1
+    work_order_id, machine = f"WO-{n:06d}", random.choice(MACHINES)
+    pg.execute("INSERT INTO work_orders (work_order_id, machine_id, description, planned_start_at, planned_end_at, "
+               "units_planned) VALUES (%s, %s, %s, now() + interval '1 hour', now() + interval '5 hours', %s)",
+               (work_order_id, machine, f"{random.choice(PRODUCTS)} {n}", random.randint(100, 500)))
+    print(f"work order {work_order_id} planned on {machine}")
 
 
-def pay_invoice(pg):
-    row = pg.execute("UPDATE invoices SET status = 'PAID' WHERE invoice_id = "
-                     "(SELECT invoice_id FROM invoices WHERE status IN ('ISSUED', 'OVERDUE') "
-                     "ORDER BY random() LIMIT 1) RETURNING invoice_number").fetchone()
+def start_work_order(pg):
+    row = pg.execute("UPDATE work_orders SET status = 'ongoing', started_at = now() WHERE work_order_id = "
+                     "(SELECT work_order_id FROM work_orders WHERE status IN ('planned', 'scheduled') "
+                     "ORDER BY random() LIMIT 1) RETURNING work_order_id").fetchone()
     if row:
-        print(f"payment   {row[0]} -> PAID")
+        print(f"work order {row[0]} started")
+
+
+def finish_work_order(pg):
+    """Finished with result ok (all units) or failed (only some of them)."""
+    result = random.choice(["ok", "ok", "failed"])
+    row = pg.execute("UPDATE work_orders SET status = 'finished', result = %s, ended_at = now(), "
+                     "units_produced = CASE WHEN %s = 'ok' THEN units_planned ELSE units_planned * 6 / 10 END "
+                     "WHERE work_order_id = (SELECT work_order_id FROM work_orders WHERE status = 'ongoing' "
+                     "ORDER BY random() LIMIT 1) RETURNING work_order_id, units_produced",
+                     (result, result)).fetchone()
+    if row:
+        print(f"work order {row[0]} finished ({result}, {row[1]} units)")
+
+
+def cancel_work_order(pg):
+    row = pg.execute("UPDATE work_orders SET status = 'cancelled' WHERE work_order_id = "
+                     "(SELECT work_order_id FROM work_orders WHERE status IN ('planned', 'scheduled') "
+                     "ORDER BY random() LIMIT 1) RETURNING work_order_id").fetchone()
+    if row:
+        print(f"work order {row[0]} cancelled")
+
+
+def dispatch(products):
+    """Units leave the fullest warehouse of a product."""
+    in_stock = list(products.find({"stock.quantity": {"$gt": 0}}))
+    if not in_stock:
+        return
+    p = random.choice(in_stock)
+    wh = max(p["stock"], key=lambda s: s["quantity"])
+    qty = min(wh["quantity"], random.randint(1, 12))
+    products.update_one({"sku": p["sku"], "stock.warehouse": wh["warehouse"]},
+                        {"$inc": {"stock.$.quantity": -qty}, "$set": {"updatedAt": now()}})
+    print(f"dispatch  {qty} x {p['sku']} from {wh['warehouse']}")
 
 
 def update_customer(pg):
@@ -116,18 +134,23 @@ def restock(products):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--participant", default="org-a", choices=sorted(load_participants()),
+                        help="participant whose databases are written (default org-a)")
     parser.add_argument("--count", type=int, default=0, help="rounds to run (0 = forever)")
     parser.add_argument("--interval", type=float, default=5.0, help="seconds between rounds")
     args = parser.parse_args()
 
-    with psycopg.connect(PG_DSN, autocommit=True) as pg, MongoClient(MONGO_URI) as mongo:
-        products = mongo["inventory"]["products"]
+    conf = get_participant(args.participant)
+    dsn = (f"host=localhost port=5432 dbname={conf['erp_database']} "
+           f"user={POSTGRES_USER} password={POSTGRES_PASSWORD}")
+    with psycopg.connect(dsn, autocommit=True) as pg, MongoClient(MONGO_URI) as mongo:
+        products = mongo[conf["inventory_database"]]["products"]
         rounds = 0
         try:
             while args.count == 0 or rounds < args.count:
-                sale(pg, products)
-                if random.random() < 0.4:
-                    pay_invoice(pg)
+                random.choice([create_work_order, start_work_order, finish_work_order, cancel_work_order])(pg)
+                if random.random() < 0.6:
+                    dispatch(products)
                 if random.random() < 0.15:
                     update_customer(pg)
                 if random.random() < 0.05:
