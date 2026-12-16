@@ -29,6 +29,12 @@ services:
 
     volumes:
       - kafka_kraft:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "kafka-topics", "--bootstrap-server", "localhost:9092", "--list"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
 
   nifi:
     build: ./nifi             # apache/nifi:2.6.0 + PostgreSQL JDBC driver
@@ -95,6 +101,7 @@ services:
     environment:
       CONNECT_BOOTSTRAP_SERVERS: kafka:29092
       CONNECT_REST_ADVERTISED_HOST_NAME: connect
+      CONNECT_REST_PORT: 8083   # the image healthcheck builds its URL from it; without it Connect never turns healthy
       CONNECT_GROUP_ID: streamstore-connect
       CONNECT_CONFIG_STORAGE_TOPIC: _connect-configs
       CONNECT_OFFSET_STORAGE_TOPIC: _connect-offsets
@@ -110,7 +117,8 @@ services:
       # Files written by sink connectors show up in ./connect_output on your PC
       - ./connect_output:/data/output
     depends_on:
-      - kafka
+      kafka:
+        condition: service_healthy   # the Connect start-up check fails if no broker is up yet
 
 volumes:
   kafka_kraft:
