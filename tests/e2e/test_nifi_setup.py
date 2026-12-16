@@ -104,6 +104,16 @@ class NifiSetupTest(unittest.TestCase):
             with self.subTest(processor=c["name"], group=c["parentGroupId"]):
                 self.assertEqual(forbidden & set(c["config"].get("autoTerminatedRelationships") or []), set())
 
+    def test_erp_queries_read_every_column(self):
+        # a quarantined row must be the complete row: no "Columns to Return" restricts the query
+        processors = call("GET", f"/process-groups/{self.participant_group()}/processors"
+                                 "?includeDescendantGroups=true", self.token)["processors"]
+        queries = [p["component"] for p in processors if p["component"]["type"].endswith(".QueryDatabaseTableRecord")]
+        self.assertEqual(len(queries), 2)
+        for c in queries:
+            with self.subTest(processor=c["name"]):
+                self.assertFalse(c["config"]["properties"].get("Columns to Return"))
+
     def test_rerun_without_recreate_is_noop(self):
         before = self.participant_group()
         out = run_setup("--participant", PARTICIPANT)

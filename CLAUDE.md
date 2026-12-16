@@ -73,9 +73,10 @@ entity ids are `urn:ngsi-ld:<Type>:<participant>:<local id>`, so they never coll
 Notes worth remembering:
 - Our sources adapt to the SDM, never the other way round. Fields a model does not define are dropped:
   customers' `email`, `phone`, `segment`; products' `category`, `unitPrice`, `currency`, `reorderPoint`.
-- **Data minimisation (ERP):** the ERP query reads only the mapped columns (`Columns to Return`), so customers'
-  `email`, `phone` and `segment` never enter NiFi, nor a quarantine body. The inventory source reads the whole
-  product document, so a failing item is quarantined with it complete.
+- **Quarantine keeps the complete input**, whatever the source: the HTTP body, the OPC-UA agent payload, the full
+  ERP row (every column, no `Columns to Return`) and the full Mongo document (`_id` included). So customers'
+  `email`, `phone` and `segment` appear in `<p>.cuarentena` (fictional data), while `<p>.curated` carries only
+  the attributes of the model.
 - IoT device locations come from a device registry (`participants.json`); an unregistered id is quarantined.
 - `iot_simulator.py` has a faulty sensor, `TEMP-003`, that now and then sends a bad reading (truncated JSON,
   `"temp": "N/A"`, no `ts`, negative `hum`, or the unregistered `TEMP-999`) so quarantine has something to catch.
