@@ -1,0 +1,43 @@
+[
+  {
+    "operation": "shift",
+    "spec": {
+      "work_order_id": "workOrder",
+      "machine_id": "machineId",
+      "operation_type": "operationType[]",
+      "description": "description",
+      "status": "status",
+      "result": "result",
+      "planned_start_at": "plannedStartAt",
+      "planned_end_at": "plannedEndAt",
+      "started_at": "startedAt",
+      "ended_at": "endedAt",
+      "units_planned": "operationOutput.unitsPlanned",
+      "units_produced": "operationOutput.unitsProduced",
+      "created_at": "dateCreated",
+      "updated_at": "dateModified"
+    }
+  },
+  {
+    "operation": "default",
+    "spec": {
+      "type": "ManufacturingMachineOperation",
+      "source": "urn:${participant.id}:erp",
+      "dataProvider": "${participant.id}"
+    }
+  },
+  {
+    "operation": "modify-overwrite-beta",
+    "spec": {
+      "id": "=concat('urn:ngsi-ld:ManufacturingMachineOperation:${participant.id}:',@(1,workOrder))",
+      "machine": "=concat('urn:ngsi-ld:ManufacturingMachine:${participant.id}:',@(1,machineId))"
+    }
+  },
+  {
+    "operation": "remove",
+    "spec": {
+      "workOrder": "",
+      "machineId": ""
+    }
+  }
+]

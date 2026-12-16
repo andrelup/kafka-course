@@ -7,6 +7,8 @@
                     vendor B -> AirQualityObserved
       OPC-UA        ListenHTTP #{opcua.port}/opcua (from the agent), running -> ManufacturingMachine,
                     other variables -> DeviceMeasurement
+      ERP           PostgreSQL #{erp.database}, polled every 10 s by updated_at:
+                    customers -> Organization, work_orders -> ManufacturingMachineOperation
 
 Everything that changes between participants (participant id, listening ports, database names,
 topic names) comes from the Parameter Context (#{...}), so the flows are the same for all of them.
@@ -19,6 +21,7 @@ Run with the containers up:  python nifi/setup_flows.py [--participant org-a] [-
 """
 import argparse
 import json
+import os
 import sys
 import time
 from collections import namedtuple
@@ -26,8 +29,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))   # repo root: participants, sdm, nifi
 
-from nifi.nifi_api import (EVALUATE_JSON_PATH, UPDATE_ATTRIBUTE, Group, call, create_parameter_context,
-                           delete_parameter_context, login, wait)
+from nifi.nifi_api import (EVALUATE_JSON_PATH, UPDATE_ATTRIBUTE, Group, allowed, call, create_parameter_context,
+                           delete_parameter_context, key_of, login, wait)
 from participants import load_participants
 from sdm.bundle import bundle_schema, model_types
 
@@ -37,6 +40,10 @@ LEGACY_GROUPS = ("IoT ingestion", "OPC-UA ingestion", "ERP ingestion (PostgreSQL
 LISTEN_HTTP = "org.apache.nifi.processors.standard.ListenHTTP"
 ROUTE_ON_ATTRIBUTE = "org.apache.nifi.processors.standard.RouteOnAttribute"
 LOOKUP_ATTRIBUTE = "org.apache.nifi.processors.standard.LookupAttribute"
+QUERY_TABLE = "org.apache.nifi.processors.standard.QueryDatabaseTableRecord"
+SPLIT_JSON = "org.apache.nifi.processors.standard.SplitJson"
+
+POSTGRES_DRIVER = "/opt/nifi/drivers/postgresql.jar"   # added by nifi/Dockerfile
 
 # Ids of the controller services every source flow shares, created at the participant group level
 Services = namedtuple("Services", "kafka schemas devices")
@@ -51,6 +58,12 @@ IOT_VENDORS = (
 OPCUA_BRANCHES = (
     ("machine", "ManufacturingMachine", "opcua-machine.kv.jolt.json"),
     ("measurement", "DeviceMeasurement", "opcua-measurement.kv.jolt.json"),
+)
+
+# ERP tables (spec 7.1): (table, SDM type, Jolt 1 spec); both are read by their max-value column updated_at
+ERP_TABLES = (
+    ("customers", "Organization", "erp-customers.kv.jolt.json"),
+    ("work_orders", "ManufacturingMachineOperation", "erp-work-orders.kv.jolt.json"),
 )
 
 
@@ -153,11 +166,55 @@ def opcua_flow(g: Group, services: Services) -> None:
         g.connect(to_sdm, quarantine["mapping-failed"], ["failure"])
 
 
+def erp_flow(g: Group, services: Services) -> None:
+    """ERP (PostgreSQL): each table is polled by updated_at, one FlowFile per row, Jolt 1 to SDM key-values,
+    then the common SDM tail. A row cannot be empty nor unknown, so only mapping-failed and sdm-invalid."""
+    quarantine = g.quarantine(services.kafka, 450, 700, reasons=("mapping-failed", "sdm-invalid"))
+    # the database comes from the Parameter Context, so the definition is the same for every participant
+    dbcp = g.service("org.apache.nifi.dbcp.DBCPConnectionPool", "PostgreSQL (ERP)", {
+        "Database Connection URL": "jdbc:postgresql://postgres:5432/#{erp.database}",
+        "Database Driver Class Name": "org.postgresql.Driver",
+        ("Database Driver Location(s)", "Database Driver Locations"): POSTGRES_DRIVER,
+        "Database User": os.getenv("POSTGRES_USER", "nebula"),
+        "Password": os.getenv("POSTGRES_PASSWORD") or sys.exit("Set POSTGRES_PASSWORD in .env"),
+    })
+    # a JSON null would fail the official string types; an absent attribute is valid
+    writer = g.service("org.apache.nifi.json.JsonRecordSetWriter", "JSON writer (ERP)", {
+        "Suppress Null Values": lambda d: allowed(d[key_of(d, "Suppress Null Values")], "always"),
+        "Date Format": "yyyy-MM-dd",
+        "Timestamp Format": "yyyy-MM-dd'T'HH:mm:ssxxx",
+    })
+    for i, (table, model_type, spec) in enumerate(ERP_TABLES):
+        x = i * 450
+        query = g.processor(QUERY_TABLE, f"Read new/changed rows: {table}", x, 0, {
+            "Database Connection Pooling Service": dbcp,
+            "Table Name": table,
+            "Maximum-value Columns": "updated_at",
+            "Record Writer": writer,
+            "Use Avro Logical Types": "true",   # timestamps keep their type, so the writer formats them
+        }, schedule="10 sec")
+        split = g.processor(SPLIT_JSON, f"One message per row ({table})", x, 150,
+                            {"JsonPath Expression": "$.*"}, auto_terminate=["original"])
+        entry = g.entry("erp", x, 300)
+        # from here on the expected model is known, also for Jolt 1 failures
+        model = g.processor(UPDATE_ATTRIBUTE, f"Expected model: {model_type} ({table})", x, 550, {
+            "+quarantine.model": model_type,
+        })
+        to_sdm = g.jolt(f"{table} to {model_type} key-values", spec, x, 700)
+        tail = g.sdm_tail(model_type, services.schemas, services.kafka, quarantine, x, 850)
+        g.chain(query, "success", split, "split", entry)
+        g.chain(g.entry_out(entry), "matched", model, "success", to_sdm, "success", tail)
+        g.connect(split, quarantine["mapping-failed"], ["failure"])
+        g.connect(g.entry_out(entry), quarantine["mapping-failed"], ["unmatched"])   # empty row
+        g.connect(to_sdm, quarantine["mapping-failed"], ["failure"])
+
+
 # Source flows, one child group each: (group name, build function).
 # build(group: Group, services: Services) adds the processors of one source to its child group.
 FLOWS = [
     ("IoT HTTP", iot_http_flow),
     ("OPC-UA", opcua_flow),
+    ("ERP", erp_flow),
 ]
 
 
