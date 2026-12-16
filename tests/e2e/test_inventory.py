@@ -81,6 +81,21 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(msg.headers["quarantine.model"], "InventoryItem")
         self.assertEqual(as_json(msg)["sku"], sku)
 
+    def test_product_with_empty_stock_is_quarantined(self):
+        # the snapshot repeats every 60 s, so the quarantine may repeat: at least one, and never an entity
+        with TopicWatcher(QUARANTINE) as quarantine, TopicWatcher(CURATED) as curated:
+            sku = self.insert_product([])
+            msg = quarantine.wait_for(lambda m: sku in m.value, TIMEOUT)
+            with self.assertRaisesRegex(AssertionError, "no matching message"):
+                curated.wait_for(lambda m: sku in (m.key or ""), timeout=3)
+        self.assertEqual(msg.headers["quarantine.reason"], "mapping-failed")
+        self.assertEqual(msg.headers["quarantine.source"], "inventory")
+        self.assertEqual(msg.headers["quarantine.model"], "InventoryItem")
+        body = as_json(msg)   # the whole product document
+        self.assertEqual(body["sku"], sku)
+        self.assertEqual(body["stock"], [])
+        self.assertEqual(body["category"], "test")
+
 
 if __name__ == "__main__":
     unittest.main()
