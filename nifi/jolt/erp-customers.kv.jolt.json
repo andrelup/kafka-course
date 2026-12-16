@@ -1,0 +1,36 @@
+[
+  {
+    "operation": "shift",
+    "spec": {
+      "customer_id": "customer",
+      "name": ["name", "legalName"],
+      "tax_id": "taxID",
+      "street": "address.streetAddress",
+      "city": "address.addressLocality",
+      "postal_code": "address.postalCode",
+      "country": "address.addressCountry",
+      "created_at": "dateCreated",
+      "updated_at": "dateModified"
+    }
+  },
+  {
+    "operation": "default",
+    "spec": {
+      "type": "Organization",
+      "source": "urn:${participant.id}:erp",
+      "dataProvider": "${participant.id}"
+    }
+  },
+  {
+    "operation": "modify-overwrite-beta",
+    "spec": {
+      "id": "=concat('urn:ngsi-ld:Organization:${participant.id}:',@(1,customer))"
+    }
+  },
+  {
+    "operation": "remove",
+    "spec": {
+      "customer": ""
+    }
+  }
+]

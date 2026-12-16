@@ -1,312 +1,292 @@
-"""Creates the NiFi ingestion flows through the NiFi REST API, one process group per source.
+"""Builds one NiFi process group per participant (participants.json) through the NiFi REST API.
 
-  IoT ingestion                  ListenHTTP :8081/iot    -> Jolt -> PublishKafka iot.measurements
-  OPC-UA ingestion               ListenHTTP :8082/opcua  -> Jolt -> PublishKafka iot.measurements
-  ERP ingestion (PostgreSQL)     per table: QueryDatabaseTableRecord -> SplitJson -> Jolt
-                                            -> EvaluateJsonPath (key) -> PublishKafka erp.<table>
-  Inventory ingestion (MongoDB)  GetMongo (snapshot every 60 s) -> Jolt -> EvaluateJsonPath (key)
-                                            -> PublishKafka inventory.stock
+  <participant>   root group bound to the Parameter Context <participant>
+    Kafka, SDM schema registry (one official schema per model), device registry
+    one child group per source flow (FLOWS):
+      IoT HTTP      ListenHTTP #{iot.port}/iot, vendor A -> IndoorEnvironmentObserved,
+                    vendor B -> AirQualityObserved
+      OPC-UA        ListenHTTP #{opcua.port}/opcua (from the agent), running -> ManufacturingMachine,
+                    other variables -> DeviceMeasurement
+      ERP           PostgreSQL #{erp.database}, polled every 10 s by updated_at:
+                    customers -> Organization, work_orders -> ManufacturingMachineOperation
+      Inventory     MongoDB #{inventory.database}, snapshot every 60 s: one InventoryItem per stock entry
 
-Groups that already exist are skipped. --recreate deletes them first (their queued data
-and the incremental state of QueryDatabaseTableRecord are lost).
+Everything that changes between participants (participant id, listening ports, database names,
+topic names) comes from the Parameter Context (#{...}), so the flows are the same for all of them.
 
-Run with the containers up:  python nifi/setup_flows.py [--recreate] [--only MongoDB]
+Every run deletes the four root groups of the old project model (LEGACY_GROUPS) by name; nothing
+else at the root is touched. A participant group that already exists is skipped; --recreate deletes
+it and its Parameter Context first (its queued data and incremental state are lost).
+
+Run with the containers up:  python nifi/setup_flows.py [--participant org-a] [--recreate]
 """
 import argparse
 import json
 import os
-import ssl
 import sys
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
+from collections import namedtuple
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))   # repo root: participants, sdm, nifi
 
+from nifi.nifi_api import (EVALUATE_JSON_PATH, UPDATE_ATTRIBUTE, Group, allowed, call, create_parameter_context,
+                           delete_parameter_context, key_of, login, wait)
+from participants import load_participants
+from sdm.bundle import bundle_schema, model_types
 
-def load_dotenv(path=HERE.parent / ".env"):
-    """Read KEY=VALUE lines from the project's .env without overriding real env vars."""
-    if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                key, value = line.split("=", 1)
-                os.environ.setdefault(key.strip(), value.strip())
+LEGACY_GROUPS = ("IoT ingestion", "OPC-UA ingestion", "ERP ingestion (PostgreSQL)",
+                 "Inventory ingestion (MongoDB)")
 
+LISTEN_HTTP = "org.apache.nifi.processors.standard.ListenHTTP"
+ROUTE_ON_ATTRIBUTE = "org.apache.nifi.processors.standard.RouteOnAttribute"
+LOOKUP_ATTRIBUTE = "org.apache.nifi.processors.standard.LookupAttribute"
+QUERY_TABLE = "org.apache.nifi.processors.standard.QueryDatabaseTableRecord"
+SPLIT_JSON = "org.apache.nifi.processors.standard.SplitJson"
+GET_MONGO = "org.apache.nifi.processors.mongodb.GetMongo"
 
-load_dotenv()
-BASE = "https://localhost:8443/nifi-api"
-USER = os.getenv("NIFI_USERNAME", "admin")
-PASSWORD = os.getenv("NIFI_PASSWORD") or sys.exit("Set NIFI_PASSWORD in .env (see .env.example)")
-KAFKA_BOOTSTRAP = "kafka:29092"   # internal Docker listener
-
-# Source databases, as seen from the NiFi container
-POSTGRES_URL = f"jdbc:postgresql://postgres:5432/{os.getenv('POSTGRES_DB', 'nebula')}"
-POSTGRES_USER = os.getenv("POSTGRES_USER", "nebula")
-POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD") or sys.exit("Set POSTGRES_PASSWORD in .env")
 POSTGRES_DRIVER = "/opt/nifi/drivers/postgresql.jar"   # added by nifi/Dockerfile
-MONGO_URI = "mongodb://mongo:27017/?authSource=admin"
-MONGO_USER = os.getenv("MONGO_USER", "nebula")
-MONGO_PASSWORD = os.getenv("MONGO_PASSWORD") or sys.exit("Set MONGO_PASSWORD in .env")
 
-# ERP tables read incrementally. The maximum-value column is what NiFi remembers between runs:
-# updated_at catches inserts and updates, line_id only inserts (invoice lines never change).
-ERP_TABLES = [
-    # table,          max-value column, topic,              Kafka key,        Jolt spec
-    ("customers",     "updated_at",     "erp.customers",     "$.customerId",   "erp_customers.jolt.json"),
-    ("invoices",      "updated_at",     "erp.invoices",      "$.invoiceId",    "erp_invoices.jolt.json"),
-    ("invoice_lines", "line_id",        "erp.invoice-lines", "$.invoiceId",    "erp_invoice_lines.jolt.json"),
-]
+# Ids of the controller services every source flow shares, created at the participant group level
+Services = namedtuple("Services", "kafka schemas devices")
 
-# Local development only: NiFi runs on localhost with a self-signed certificate.
-CTX = ssl._create_unverified_context()
+# HTTP vendor formats (spec 7.1): (route relationship, attribute with the device id, SDM type, Jolt 1 spec)
+IOT_VENDORS = (
+    ("vendor-a", "vendor.a.id", "IndoorEnvironmentObserved", "iot-vendor-a.kv.jolt.json"),
+    ("vendor-b", "vendor.b.id", "AirQualityObserved", "iot-vendor-b.kv.jolt.json"),
+)
 
+# OPC-UA variables (spec 7.1): (route relationship, SDM type, Jolt 1 spec)
+OPCUA_BRANCHES = (
+    ("machine", "ManufacturingMachine", "opcua-machine.kv.jolt.json"),
+    ("measurement", "DeviceMeasurement", "opcua-measurement.kv.jolt.json"),
+)
 
-# --------------------------------------------------------------------------- REST helpers
-
-def call(method, path, token=None, body=None, form=None):
-    headers, data = {}, None
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    if body is not None:
-        data = json.dumps(body).encode()
-        headers["Content-Type"] = "application/json"
-    if form is not None:
-        data = urllib.parse.urlencode(form).encode()
-        headers["Content-Type"] = "application/x-www-form-urlencoded"
-    req = urllib.request.Request(BASE + path, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req, context=CTX) as r:
-            txt = r.read().decode()
-    except urllib.error.HTTPError as e:
-        raise SystemExit(f"{method} {path} -> {e.code}: {e.read().decode()}")
-    try:
-        return json.loads(txt)
-    except ValueError:
-        return txt
+# ERP tables (spec 7.1): (table, SDM type, Jolt 1 spec); both are read by their max-value column updated_at.
+# Every column is read (no "Columns to Return"): a failing row is quarantined complete. Jolt 1 emits only the
+# attributes of the model, so curated messages are not affected.
+ERP_TABLES = (
+    ("customers", "Organization", "erp-customers.kv.jolt.json"),
+    ("work_orders", "ManufacturingMachineOperation", "erp-work-orders.kv.jolt.json"),
+)
 
 
-def login():
-    for _ in range(36):  # NiFi can take a minute to start
-        try:
-            return call("POST", "/access/token", form={"username": USER, "password": PASSWORD})
-        except (SystemExit, OSError):
-            time.sleep(5)
-    raise SystemExit("NiFi is not reachable on https://localhost:8443")
+# --------------------------------------------------------------------------- source flows
+
+def iot_http_flow(g: Group, services: Services) -> None:
+    """HTTP sensors: read the vendor fields, route by vendor, add the location from the device registry,
+    Jolt 1 to SDM key-values, then the common SDM tail. Every way out but the curated topic is quarantine."""
+    quarantine = g.quarantine(services.kafka, 1300, 500)   # this flow feeds all four reasons
+    listen = g.processor(LISTEN_HTTP, "Receive device readings (HTTP)", 0, 0, {
+        "Listening Port": "#{iot.port}",
+        "Base Path": "iot",
+    })
+    entry = g.entry("iot-http", 0, 200)
+    fields = g.processor(EVALUATE_JSON_PATH, "Read the vendor fields", 0, 500, {
+        "Destination": "flowfile-attribute",
+        "+vendor.a.id": "$.id",
+        "+vendor.a.type": "$.type",
+        "+vendor.b.id": "$.deviceId",
+        "+vendor.b.kind": "$.kind",
+    })
+    # The two rules exclude each other: "Route to Property name" sends a copy to every rule that matches,
+    # so a body with both vendor fields would become two inputs. It goes to unmatched (mapping-failed) once.
+    route = g.processor(ROUTE_ON_ATTRIBUTE, "Route by vendor", 0, 650, {
+        "Routing Strategy": "Route to Property name",
+        "+vendor-a": "${vendor.a.type:equals('temperature'):and(${vendor.b.kind:equals('air_quality'):not()})}",
+        "+vendor-b": "${vendor.b.kind:equals('air_quality'):and(${vendor.a.type:equals('temperature'):not()})}",
+    })
+    g.chain(listen, "success", entry)
+    g.chain(g.entry_out(entry), "matched", fields, "matched", route)
+    g.connect(g.entry_out(entry), quarantine["invalid-json"], ["unmatched"])   # empty body
+    g.connect(fields, quarantine["invalid-json"], ["failure"])                 # not JSON
+    # with Destination = flowfile-attribute a missing field is an empty attribute, not "unmatched";
+    # it is routed anyway so that nothing can be dropped
+    g.connect(fields, quarantine["mapping-failed"], ["unmatched"])
+    g.connect(route, quarantine["mapping-failed"], ["unmatched"])              # no known vendor format
+
+    for i, (vendor, id_attribute, model_type, spec) in enumerate(IOT_VENDORS):
+        x = i * 450
+        # from here on the expected model is known, also for unknown-device and Jolt 1 failures
+        model = g.processor(UPDATE_ATTRIBUTE, f"Expected model: {model_type} ({vendor})", x, 800, {
+            "+quarantine.model": model_type,
+        })
+        lookup = g.processor(LOOKUP_ATTRIBUTE, f"Look up the device location ({vendor})", x, 950, {
+            "Lookup Service": services.devices,
+            "Include Empty Values": "false",   # with "true" a missing key counts as matched
+            "+device.lon": f"${{{id_attribute}}}.lon",
+            "+device.lat": f"${{{id_attribute}}}.lat",
+        })
+        to_sdm = g.jolt(f"{vendor} to {model_type} key-values", spec, x, 1100)
+        tail = g.sdm_tail(model_type, services.schemas, services.kafka, quarantine, x, 1250)
+        g.chain(route, vendor, model, "success", lookup, "matched", to_sdm, "success", tail)
+        g.connect(lookup, quarantine["unknown-device"], ["unmatched"])
+        g.connect(lookup, quarantine["mapping-failed"], ["failure"])
+        g.connect(to_sdm, quarantine["mapping-failed"], ["failure"])
 
 
-def wait(check, what, timeout=60):
-    for _ in range(timeout):
-        if check():
-            return
-        time.sleep(1)
-    raise SystemExit(f"Timed out waiting for {what}")
+def opcua_flow(g: Group, services: Services) -> None:
+    """OPC-UA machines (JSON from simulators/opcua_agent.py): route on the variable name, Jolt 1 to SDM
+    key-values, then the common SDM tail. There is no device lookup, so no unknown-device reason."""
+    quarantine = g.quarantine(services.kafka, 700, 500, reasons=("invalid-json", "mapping-failed", "sdm-invalid"))
+    listen = g.processor(LISTEN_HTTP, "Receive OPC-UA readings (HTTP)", 0, 0, {
+        "Listening Port": "#{opcua.port}",
+        "Base Path": "opcua",
+    })
+    entry = g.entry("opcua", 0, 200)
+    fields = g.processor(EVALUATE_JSON_PATH, "Read the variable name and value", 0, 500, {
+        "Destination": "flowfile-attribute",
+        "+opcua.object": "$.Object",         # the machine name, part of the entity id
+        "+opcua.variable": "$.DisplayName",
+        "+opcua.running": "$.Value.Value",   # the machine status comes from the running variable
+    })
+    # The rules exclude each other (R14): an empty or missing Object or DisplayName matches none and goes
+    # to unmatched (mapping-failed)
+    has_object = "${opcua.object:isEmpty():not()}"
+    route = g.processor(ROUTE_ON_ATTRIBUTE, "Route by variable", 0, 650, {
+        "Routing Strategy": "Route to Property name",
+        "+machine": f"${{opcua.variable:equals('running'):and({has_object}):and(${{opcua.running:equals('true'):or(${{opcua.running:equals('false')}})}})}}",
+        "+machine-bad-value": f"${{opcua.variable:equals('running'):and({has_object}):and(${{opcua.running:equals('true'):or(${{opcua.running:equals('false')}}):not()}})}}",
+        "+measurement": f"${{opcua.variable:isEmpty():not():and(${{opcua.variable:equals('running'):not()}}):and({has_object})}}",
+    })
+    g.chain(listen, "success", entry)
+    g.chain(g.entry_out(entry), "matched", fields, "matched", route)
+    g.connect(g.entry_out(entry), quarantine["invalid-json"], ["unmatched"])   # empty body
+    g.connect(fields, quarantine["invalid-json"], ["failure"])                 # not JSON
+    g.connect(fields, quarantine["mapping-failed"], ["unmatched"])
+    g.connect(route, quarantine["mapping-failed"], ["unmatched"])              # no variable name
+    # "running" whose value is not true/false: no state can be derived, so it must not become "stopped"
+    bad_value = g.processor(UPDATE_ATTRIBUTE, "Expected model: ManufacturingMachine (bad running value)", 900, 800, {
+        "+quarantine.model": "ManufacturingMachine",
+    })
+    g.chain(route, "machine-bad-value", bad_value, "success", quarantine["mapping-failed"])
+
+    for i, (branch, model_type, spec) in enumerate(OPCUA_BRANCHES):
+        x = i * 450
+        model = g.processor(UPDATE_ATTRIBUTE, f"Expected model: {model_type} ({branch})", x, 800, {
+            "+quarantine.model": model_type,
+        })
+        to_sdm = g.jolt(f"{branch} to {model_type} key-values", spec, x, 950)
+        tail = g.sdm_tail(model_type, services.schemas, services.kafka, quarantine, x, 1100)
+        g.chain(route, branch, model, "success", to_sdm, "success", tail)
+        g.connect(to_sdm, quarantine["mapping-failed"], ["failure"])
 
 
-def key_of(descriptors, *names):
-    """Return the property key whose name or display name matches one of `names`."""
-    for key, d in descriptors.items():
-        if key in names or d.get("displayName") in names:
-            return key
-    raise SystemExit(f"Property {names} not found. Available: {[d.get('displayName') for d in descriptors.values()]}")
-
-
-def allowed(descriptor, text):
-    """Return the allowable value whose value or display name contains `text`."""
-    for v in descriptor.get("allowableValues") or []:
-        av = v["allowableValue"]
-        if text.lower() in av["value"].lower() or text.lower() in av.get("displayName", "").lower():
-            return av["value"]
-    raise SystemExit(f"No allowable value like {text!r} in {descriptor.get('displayName')}")
-
-
-def resolve(descriptors, props):
-    """Map {display name (or tuple of candidates): value} to {property key: value}.
-    Names starting with '+' are dynamic properties and are passed through as they are."""
-    out = {}
-    for names, value in props.items():
-        if isinstance(names, str) and names.startswith("+"):
-            out[names[1:]] = value
-        else:
-            out[key_of(descriptors, *(names if isinstance(names, tuple) else (names,)))] = value
-    return out
-
-
-# --------------------------------------------------------------------------- components
-
-class Group:
-    def __init__(self, token, group_id):
-        self.token, self.id = token, group_id
-
-    def service(self, ptype, name, props):
-        """Create, configure and enable a controller service scoped to this group."""
-        cs = call("POST", f"/process-groups/{self.id}/controller-services", self.token, {
-            "revision": {"version": 0}, "component": {"type": ptype, "name": name}})
-        d = cs["component"]["descriptors"]
-        props = {k: (v(d) if callable(v) else v) for k, v in props.items()}
-        cs = call("PUT", f"/controller-services/{cs['id']}", self.token, {
-            "revision": cs["revision"], "component": {"id": cs["id"], "properties": resolve(d, props)}})
-        call("PUT", f"/controller-services/{cs['id']}/run-status", self.token,
-             {"revision": cs["revision"], "state": "ENABLED"})
-
-        def enabled():
-            c = call("GET", f"/controller-services/{cs['id']}", self.token)["component"]
-            if c.get("validationErrors"):
-                raise SystemExit(f"{name}: {c['validationErrors']}")
-            return c["state"] == "ENABLED"
-        wait(enabled, f"controller service {name}")
-        return cs["id"]
-
-    def processor(self, ptype, name, x, y, props=None, auto_terminate=(), schedule=None):
-        """Create and configure a processor. `props` values may be callables(descriptors)."""
-        p = call("POST", f"/process-groups/{self.id}/processors", self.token, {
-            "revision": {"version": 0},
-            "component": {"type": ptype, "name": name, "position": {"x": x, "y": y}}})
-        d = p["component"]["config"]["descriptors"]
-        props = {k: (v(d) if callable(v) else v) for k, v in (props or {}).items()}
-        config = {"properties": resolve(d, props), "autoTerminatedRelationships": list(auto_terminate)}
-        if schedule:
-            config["schedulingPeriod"] = schedule
-        return call("PUT", f"/processors/{p['id']}", self.token, {
-            "revision": p["revision"], "component": {"id": p["id"], "config": config}})
-
-    def connect(self, src, dst, relationships):
-        call("POST", f"/process-groups/{self.id}/connections", self.token, {
-            "revision": {"version": 0},
-            "component": {
-                "source": {"id": src["id"], "groupId": self.id, "type": "PROCESSOR"},
-                "destination": {"id": dst["id"], "groupId": self.id, "type": "PROCESSOR"},
-                "selectedRelationships": relationships}})
-
-    def chain(self, *steps):
-        """Connect processors in a row: chain(p1, "success", p2, "matched", p3)."""
-        for i in range(0, len(steps) - 2, 2):
-            self.connect(steps[i], steps[i + 2], [steps[i + 1]])
-
-    def kafka(self, name):
-        return self.service("org.apache.nifi.kafka.service.Kafka3ConnectionService", name,
-                            {("Bootstrap Servers", "bootstrap.servers"): KAFKA_BOOTSTRAP})
-
-    def jolt(self, name, spec_file, x, y):
-        def dsl_chain(d):
-            return allowed(d[key_of(d, "Jolt Transform", "Jolt Transformation DSL", "Jolt Transform DSL")], "chain")
-        return self.processor("org.apache.nifi.processors.jolt.JoltTransformJSON", name, x, y, {
-            ("Jolt Transform", "Jolt Transformation DSL", "Jolt Transform DSL"): dsl_chain,
-            "Jolt Specification": (HERE / spec_file).read_text(encoding="utf-8"),
-        }, auto_terminate=["failure"])
-
-    def key_from_json(self, json_path, x, y):
-        """EvaluateJsonPath: copy one JSON field into the kafka.key attribute."""
-        return self.processor("org.apache.nifi.processors.standard.EvaluateJsonPath",
-                              f"Extract Kafka key ({json_path})", x, y, {
-                                  "Destination": lambda d: allowed(d[key_of(d, "Destination")], "attribute"),
-                                  "+kafka.key": json_path,
-                              }, auto_terminate=["unmatched", "failure"])
-
-    def publish(self, kafka_cs, topic, x, y, keyed=False):
-        props = {"Kafka Connection Service": kafka_cs, "Topic Name": topic}
-        p = self.processor("org.apache.nifi.kafka.processors.PublishKafka", f"Publish to {topic}", x, y)
-        d = p["component"]["config"]["descriptors"]
-        if any(v.get("displayName") == "Transactions Enabled" for v in d.values()):
-            props["Transactions Enabled"] = "false"
-        if keyed:
-            props["Kafka Key"] = "${kafka.key}"
-        props = {k: (v(d) if callable(v) else v) for k, v in props.items()}
-        return call("PUT", f"/processors/{p['id']}", self.token, {
-            "revision": p["revision"], "component": {"id": p["id"], "config": {
-                "properties": resolve(d, props), "autoTerminatedRelationships": ["success", "failure"]}}})
-
-
-# --------------------------------------------------------------------------- flows
-
-def iot_http_flow(g):
-    kafka = g.kafka("Kafka (IoT)")
-    listen = g.processor("org.apache.nifi.processors.standard.ListenHTTP", "Receive device readings (HTTP)", 0, 0,
-                         {"Listening Port": "8081", "Base Path": "iot"})
-    jolt = g.jolt("Normalize to project model", "iot_model.jolt.json", 0, 220)
-    publish = g.publish(kafka, "iot.measurements", 0, 440)
-    g.chain(listen, "success", jolt, "success", publish)
-
-
-def opcua_flow(g):
-    kafka = g.kafka("Kafka (OPC-UA)")
-    listen = g.processor("org.apache.nifi.processors.standard.ListenHTTP", "Receive OPC-UA data changes (agent)", 0, 0,
-                         {"Listening Port": "8082", "Base Path": "opcua"})
-    jolt = g.jolt("Normalize to project model", "opcua_model.jolt.json", 0, 220)
-    publish = g.publish(kafka, "iot.measurements", 0, 440)
-    g.chain(listen, "success", jolt, "success", publish)
-
-
-def erp_postgres_flow(g):
-    kafka = g.kafka("Kafka (ERP)")
+def erp_flow(g: Group, services: Services) -> None:
+    """ERP (PostgreSQL): each table is polled by updated_at, one FlowFile per row, Jolt 1 to SDM key-values,
+    then the common SDM tail. A row cannot be empty nor unknown, so only mapping-failed and sdm-invalid."""
+    quarantine = g.quarantine(services.kafka, 450, 1000, reasons=("mapping-failed", "sdm-invalid"))
+    # the database comes from the Parameter Context, so the definition is the same for every participant
     dbcp = g.service("org.apache.nifi.dbcp.DBCPConnectionPool", "PostgreSQL (ERP)", {
-        "Database Connection URL": POSTGRES_URL,
+        "Database Connection URL": "jdbc:postgresql://postgres:5432/#{erp.database}",
         "Database Driver Class Name": "org.postgresql.Driver",
         ("Database Driver Location(s)", "Database Driver Locations"): POSTGRES_DRIVER,
-        "Database User": POSTGRES_USER,
-        "Password": POSTGRES_PASSWORD,
+        "Database User": os.getenv("POSTGRES_USER", "nebula"),
+        "Password": os.getenv("POSTGRES_PASSWORD") or sys.exit("Set POSTGRES_PASSWORD in .env"),
     })
+    # a JSON null would fail the official string types; an absent attribute is valid
     writer = g.service("org.apache.nifi.json.JsonRecordSetWriter", "JSON writer (ERP)", {
+        "Suppress Null Values": lambda d: allowed(d[key_of(d, "Suppress Null Values")], "always"),
         "Date Format": "yyyy-MM-dd",
         "Timestamp Format": "yyyy-MM-dd'T'HH:mm:ssxxx",
     })
-    for i, (table, max_col, topic, key_path, spec) in enumerate(ERP_TABLES):
+    for i, (table, model_type, spec) in enumerate(ERP_TABLES):
         x = i * 450
-        query = g.processor("org.apache.nifi.processors.standard.QueryDatabaseTableRecord",
-                            f"Read new/changed rows: {table}", x, 0, {
-                                "Database Connection Pooling Service": dbcp,
-                                "Table Name": table,
-                                "Maximum-value Columns": max_col,
-                                "Record Writer": writer,
-                                "Use Avro Logical Types": "true",   # numbers and dates keep their types
-                            }, schedule="10 sec")
-        split = g.processor("org.apache.nifi.processors.standard.SplitJson", "One message per row", x, 200,
-                            {"JsonPath Expression": "$.*"}, auto_terminate=["original", "failure"])
-        jolt = g.jolt(f"Map {table} to project model", spec, x, 400)
-        key = g.key_from_json(key_path, x, 600)
-        publish = g.publish(kafka, topic, x, 800, keyed=True)
-        g.chain(query, "success", split, "split", jolt, "success", key, "matched", publish)
+        query = g.processor(QUERY_TABLE, f"Read new/changed rows: {table}", x, 0, {
+            "Database Connection Pooling Service": dbcp,
+            "Table Name": table,
+            "Maximum-value Columns": "updated_at",
+            "Record Writer": writer,
+            "Use Avro Logical Types": "true",   # timestamps keep their type, so the writer formats them
+        }, schedule="10 sec")
+        # The query result (a JSON array) gets its own entry, so a SplitJson failure is quarantined with
+        # that body and with quarantine.source and quarantine.model; the entry after the split then
+        # replaces raw.payload by the row alone.
+        batch = g.entry("erp", x, 150)
+        model = g.processor(UPDATE_ATTRIBUTE, f"Expected model: {model_type} ({table})", x, 450, {
+            "+quarantine.model": model_type,
+        })
+        split = g.processor(SPLIT_JSON, f"One message per row ({table})", x, 600,
+                            {"JsonPath Expression": "$.*"}, auto_terminate=["original"])
+        entry = g.entry("erp", x, 750)
+        to_sdm = g.jolt(f"{table} to {model_type} key-values", spec, x, 1000)
+        tail = g.sdm_tail(model_type, services.schemas, services.kafka, quarantine, x, 1150)
+        g.chain(query, "success", batch)
+        g.chain(g.entry_out(batch), "matched", model, "success", split, "split", entry)
+        g.chain(g.entry_out(entry), "matched", to_sdm, "success", tail)
+        g.connect(g.entry_out(batch), quarantine["mapping-failed"], ["unmatched"])   # empty result
+        g.connect(split, quarantine["mapping-failed"], ["failure"])
+        g.connect(g.entry_out(entry), quarantine["mapping-failed"], ["unmatched"])   # empty row
+        g.connect(to_sdm, quarantine["mapping-failed"], ["failure"])
 
 
-def inventory_mongo_flow(g):
-    kafka = g.kafka("Kafka (Inventory)")
+def inventory_flow(g: Group, services: Services) -> None:
+    """Inventory (MongoDB): a snapshot of the products every 60 s. Jolt 1 turns one product into an array with
+    one InventoryItem per stock entry, SplitJson separates them, and each item goes through the common SDM tail
+    on its own. A failing item is quarantined alone: raw.payload is still the whole product document
+    (as stored in MongoDB, _id included), because the split items inherit the attributes of their parent."""
+    quarantine = g.quarantine(services.kafka, 450, 1100, reasons=("mapping-failed", "sdm-invalid"))
+    # the participant's database comes from the Parameter Context, so the definition is the same for all
     mongo = g.service("org.apache.nifi.mongodb.MongoDBControllerService", "MongoDB (Inventory)", {
-        "Mongo URI": MONGO_URI,
-        "Database User": MONGO_USER,
-        "Password": MONGO_PASSWORD,
+        "Mongo URI": "mongodb://mongo:27017/?authSource=admin",
+        "Database User": os.getenv("MONGO_USER", "nebula"),
+        "Password": os.getenv("MONGO_PASSWORD") or sys.exit("Set MONGO_PASSWORD in .env"),
     })
-    get = g.processor("org.apache.nifi.processors.mongodb.GetMongo", "Stock snapshot (all products)", 0, 0, {
+    get = g.processor(GET_MONGO, "Stock snapshot (products)", 0, 0, {
         "Client Service": mongo,
-        "Mongo Database Name": "inventory",
+        "Mongo Database Name": "#{inventory.database}",
         "Mongo Collection Name": "products",
-        "Projection": '{"_id": 0}',
         "JSON Type": lambda d: allowed(d[key_of(d, "JSON Type")], "standard"),
         "Date Format": "yyyy-MM-dd'T'HH:mm:ssXXX",   # SimpleDateFormat: UTC is written as "Z"
-    }, auto_terminate=["original", "failure"], schedule="60 sec")
-    jolt = g.jolt("Add project metadata", "inventory_stock.jolt.json", 0, 220)
-    key = g.key_from_json("$.sku", 0, 440)
-    publish = g.publish(kafka, "inventory.stock", 0, 660, keyed=True)
-    g.chain(get, "success", jolt, "success", key, "matched", publish)
+    }, auto_terminate=["original"], schedule="60 sec")
+    entry = g.entry("inventory", 0, 150)
+    model = g.processor(UPDATE_ATTRIBUTE, "Expected model: InventoryItem", 0, 450, {
+        "+quarantine.model": "InventoryItem",
+    })
+    to_items = g.jolt("products to InventoryItem key-values", "inventory-products.kv.jolt.json", 0, 600)
+    # a product without stock (missing or empty) gives no item at all: it must not vanish silently
+    count = g.processor(EVALUATE_JSON_PATH, "Count the items", 0, 750, {
+        "Destination": "flowfile-attribute",
+        "+item.count": "$.length()",
+    })
+    route = g.processor(ROUTE_ON_ATTRIBUTE, "Has items?", 0, 900, {
+        "Routing Strategy": "Route to Property name",
+        "+has-items": "${item.count:gt(0)}",
+    })
+    split = g.processor(SPLIT_JSON, "One message per item", 450, 450,
+                        {"JsonPath Expression": "$.*"}, auto_terminate=["original"])
+    tail = g.sdm_tail("InventoryItem", services.schemas, services.kafka, quarantine, 450, 600)
+    g.chain(get, "success", entry)
+    g.chain(g.entry_out(entry), "matched", model, "success", to_items, "success", count, "matched",
+            route, "has-items", split, "split", tail)
+    g.connect(get, quarantine["mapping-failed"], ["failure"])
+    g.connect(g.entry_out(entry), quarantine["mapping-failed"], ["unmatched"])   # empty document
+    g.connect(to_items, quarantine["mapping-failed"], ["failure"])
+    g.connect(count, quarantine["mapping-failed"], ["unmatched", "failure"])
+    g.connect(route, quarantine["mapping-failed"], ["unmatched"])                # no stock entries
+    g.connect(split, quarantine["mapping-failed"], ["failure"])
 
 
+# Source flows, one child group each: (group name, build function).
+# build(group: Group, services: Services) adds the processors of one source to its child group.
 FLOWS = [
-    ("IoT ingestion", iot_http_flow, 0),
-    ("OPC-UA ingestion", opcua_flow, 300),
-    ("ERP ingestion (PostgreSQL)", erp_postgres_flow, 600),
-    ("Inventory ingestion (MongoDB)", inventory_mongo_flow, 900),
+    ("IoT HTTP", iot_http_flow),
+    ("OPC-UA", opcua_flow),
+    ("ERP", erp_flow),
+    ("Inventory", inventory_flow),
 ]
 
 
 # --------------------------------------------------------------------------- group lifecycle
 
 def delete_group(token, group_id, name):
+    """Stop a group and everything inside it (child groups included), empty its queues and delete it."""
     call("PUT", f"/flow/process-groups/{group_id}", token, {"id": group_id, "state": "STOPPED"})
     call("PUT", f"/flow/process-groups/{group_id}/controller-services", token, {"id": group_id, "state": "DISABLED"})
     wait(lambda: all(cs["component"]["state"] == "DISABLED" for cs in call(
-        "GET", f"/flow/process-groups/{group_id}/controller-services?includeAncestorGroups=false",
-        token)["controllerServices"]), f"services of {name} to disable")
+        "GET", f"/flow/process-groups/{group_id}/controller-services"
+               "?includeAncestorGroups=false&includeDescendantGroups=true", token)["controllerServices"]),
+         f"services of {name} to disable")
     drop = call("POST", f"/process-groups/{group_id}/empty-all-connections-requests", token)["dropRequest"]
     wait(lambda: call("GET", f"/process-groups/{group_id}/empty-all-connections-requests/{drop['id']}",
                       token)["dropRequest"]["finished"], f"queues of {name} to empty")
@@ -322,33 +302,93 @@ def delete_group(token, group_id, name):
     raise SystemExit(f"Could not delete {name}")
 
 
+def components(token, group_id):
+    """Every processor and controller service of a group and of its child groups."""
+    processors = call("GET", f"/process-groups/{group_id}/processors?includeDescendantGroups=true",
+                      token)["processors"]
+    services = call("GET", f"/flow/process-groups/{group_id}/controller-services"
+                           "?includeAncestorGroups=false&includeDescendantGroups=true", token)["controllerServices"]
+    return [p["component"] for p in processors], [s["component"] for s in services]
+
+
+def check_valid(token, group_id, name):
+    """Wait until NiFi has validated every component; exit naming the ones with validation errors."""
+    def validated():
+        processors, services = components(token, group_id)
+        return all(c.get("validationStatus") != "VALIDATING" for c in processors + services)
+    wait(validated, f"validation of {name}")
+    processors, services = components(token, group_id)
+    errors = [f"  {c['name']}: {c['validationErrors']}" for c in processors + services if c.get("validationErrors")]
+    if errors:
+        raise SystemExit(f'"{name}" has components with validation errors:\n' + "\n".join(errors))
+
+
+def print_group(token, group_id, name):
+    groups = {group_id: name}
+    for pg in call("GET", f"/process-groups/{group_id}/process-groups", token)["processGroups"]:
+        groups[pg["id"]] = f"{name} / {pg['component']['name']}"
+    processors, services = components(token, group_id)
+    print(f'"{name}" built (Parameter Context "{name}"):')
+    for c in services:
+        print(f"  {groups.get(c['parentGroupId'], name)}: {c['name']} {c['state']}")
+    for c in processors:
+        print(f"  {groups.get(c['parentGroupId'], name)}: {c['name']} {c['state']}")
+
+
+def build_participant(token, root_id, pid, conf, x, y):
+    context_id = create_parameter_context(token, pid, {
+        "participant.id": pid,
+        "iot.port": str(conf["iot_port"]),
+        "opcua.port": str(conf["opcua_agent_port"]),
+        "erp.database": conf["erp_database"],
+        "inventory.database": conf["inventory_database"],
+    })
+    group_id = call("POST", f"/process-groups/{root_id}/process-groups", token, {
+        "revision": {"version": 0}, "component": {"name": pid, "position": {"x": x, "y": y}}})["id"]
+    group = Group(token, group_id)
+    group.bind_parameter_context(context_id)
+    services = Services(
+        kafka=group.kafka("Kafka"),
+        schemas=group.schema_registry("SDM schemas (official, bundled)",
+                                      {t: json.dumps(bundle_schema(t)) for t in model_types()}),
+        devices=group.device_registry("Device registry", conf["devices"]),
+    )
+    for i, (name, build) in enumerate(FLOWS):
+        build(group.child(name, i * 450, 0), services)
+    check_valid(token, group_id, pid)
+    call("PUT", f"/flow/process-groups/{group_id}", token, {"id": group_id, "state": "RUNNING"})
+    print_group(token, group_id, pid)
+
+
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--recreate", action="store_true", help="delete and recreate the groups that exist")
-    parser.add_argument("--only", help="only the groups whose name contains this text, e.g. --only MongoDB")
+    participants = load_participants()
+    parser = argparse.ArgumentParser(description="Build the NiFi group of each participant.")
+    parser.add_argument("--participant", choices=sorted(participants),
+                        help="only this participant (default: every participant in participants.json)")
+    parser.add_argument("--recreate", action="store_true",
+                        help="delete and rebuild the participant groups that already exist")
     args = parser.parse_args()
 
     token = login()
     root = call("GET", "/flow/process-groups/root", token)["processGroupFlow"]
-    existing = {pg["component"]["name"]: pg["id"] for pg in root["flow"]["processGroups"]}
+    groups = [(pg["component"]["name"], pg["id"]) for pg in root["flow"]["processGroups"]]
 
-    for name, build, y in FLOWS:
-        if args.only and args.only.lower() not in name.lower():
+    for name, group_id in groups:
+        if name in LEGACY_GROUPS:
+            delete_group(token, group_id, name)
+
+    for i, pid in enumerate(participants):
+        if args.participant and pid != args.participant:
             continue
-        if name in existing:
-            if not args.recreate:
-                print(f'"{name}" already exists: skipped (use --recreate to rebuild it)')
-                continue
-            delete_group(token, existing[name], name)
-        group_id = call("POST", f"/process-groups/{root['id']}/process-groups", token, {
-            "revision": {"version": 0}, "component": {"name": name, "position": {"x": 600, "y": y}}})["id"]
-        build(Group(token, group_id))
-        call("PUT", f"/flow/process-groups/{group_id}", token, {"id": group_id, "state": "RUNNING"})
-
-        print(f"{name}:")
-        for p in call("GET", f"/process-groups/{group_id}/processors", token)["processors"]:
-            c = p["component"]
-            print(f"  {c['name']}: {c['state']} {c.get('validationErrors') or ''}")
+        existing = [group_id for name, group_id in groups if name == pid]
+        if existing and not args.recreate:
+            print(f'"{pid}" already exists: skipped (use --recreate to rebuild it)')
+            continue
+        if args.recreate:
+            for group_id in existing:
+                delete_group(token, group_id, pid)
+            delete_parameter_context(token, pid)
+        build_participant(token, root["id"], pid, participants[pid], 600, i * 300)
 
 
 if __name__ == "__main__":

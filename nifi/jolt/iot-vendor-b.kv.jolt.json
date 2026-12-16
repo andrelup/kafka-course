@@ -1,0 +1,42 @@
+[
+  {
+    "operation": "shift",
+    "spec": {
+      "deviceId": "deviceId",
+      "timestamp": "dateObserved",
+      "readings": {
+        "pm25": "pm25",
+        "no2": "no2"
+      }
+    }
+  },
+  {
+    "operation": "default",
+    "spec": {
+      "type": "AirQualityObserved",
+      "location": {
+        "type": "Point",
+        "coordinates": ["${device.lon}", "${device.lat}"]
+      },
+      "dataProvider": "${participant.id}",
+      "source": "urn:${participant.id}:iot-http"
+    }
+  },
+  {
+    "operation": "modify-overwrite-beta",
+    "spec": {
+      "id": "=concat('urn:ngsi-ld:AirQualityObserved:${participant.id}:',@(1,deviceId))",
+      "location": {
+        "coordinates": {
+          "*": "=toDouble"
+        }
+      }
+    }
+  },
+  {
+    "operation": "remove",
+    "spec": {
+      "deviceId": ""
+    }
+  }
+]

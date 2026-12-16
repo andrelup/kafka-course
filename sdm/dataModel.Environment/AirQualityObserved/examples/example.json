@@ -1,0 +1,40 @@
+{
+  "id": "Madrid-AmbientObserved-28079004-2016-03-15T11:00:00",
+  "type": "AirQualityObserved",
+  "address": {
+    "addressCountry": "ES",
+    "addressLocality": "Madrid",
+    "streetAddress": "Plaza de Espa\u00f1a"
+  },
+  "dateObserved": "2016-03-15T11:00:00",
+  "areaServed": "Brooklands",
+  "location": {
+    "type": "Point",
+    "coordinates": [
+      -3.712247222222222,
+      40.423852777777775
+    ]
+  },
+  "source": "http://datos.madrid.es",
+  "typeOfLocation": "outdoor",
+  "precipitation": 0,
+  "relativeHumidity": 0.54,
+  "temperature": 12.2,
+  "windDirection": 176,
+  "windSpeed": 0.64,
+  "airQualityLevel": "moderate",
+  "airQualityIndex": 65,
+  "reliability": 0.7,
+  "co": 500,
+  "no": 45,
+  "co2": 69,
+  "nox": 139,
+  "so2": 11,
+  "coLevel": "moderate",
+  "pm4": 37,
+  "tpc": 108,
+  "tsp": 73,
+  "pressure": 1.1,
+  "charge": 5,
+  "refPointOfInterest": "28079004-Pza.deEspanya"
+}

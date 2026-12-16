@@ -2,3 +2,4 @@ confluent-kafka>=2.6
 asyncua>=1.1          # OPC-UA server simulator and agent
 psycopg[binary]>=3.2  # PostgreSQL simulator
 pymongo>=4.8          # MongoDB simulator
+jsonschema>=4.18

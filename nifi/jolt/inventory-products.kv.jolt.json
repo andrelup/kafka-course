@@ -1,0 +1,27 @@
+[
+  {
+    "operation": "shift",
+    "spec": {
+      "stock": {
+        "*": {
+          "warehouse": "[&1].warehouseID",
+          "quantity": "[&1].physicalStock",
+          "@(2,sku)": "[&1].itemNumber",
+          "@(2,name)": "[&1].name",
+          "@(2,updatedAt)": "[&1].dateModified",
+          "#InventoryItem": "[&1].type",
+          "#urn:${participant.id}:inventory": "[&1].source",
+          "#${participant.id}": "[&1].dataProvider"
+        }
+      }
+    }
+  },
+  {
+    "operation": "modify-overwrite-beta",
+    "spec": {
+      "*": {
+        "id": "=concat('urn:ngsi-ld:InventoryItem:${participant.id}:',@(1,itemNumber),'.',@(1,warehouseID))"
+      }
+    }
+  }
+]

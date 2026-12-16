@@ -1,0 +1,23 @@
+[
+  {
+    "operation": "shift",
+    "spec": {
+      "id": "id",
+      "type": "type",
+      "machine": {
+        "#Relationship": "machine.type",
+        "@": "machine.object"
+      },
+      "*": {
+        "#Property": "&1.type",
+        "@": "&1.value"
+      }
+    }
+  },
+  {
+    "operation": "default",
+    "spec": {
+      "@context": ["@@SDM_CONTEXT@@", "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.8.jsonld"]
+    }
+  }
+]

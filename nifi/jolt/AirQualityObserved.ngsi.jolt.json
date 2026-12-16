@@ -1,0 +1,35 @@
+[
+  {
+    "operation": "shift",
+    "spec": {
+      "id": "id",
+      "type": "type",
+      "location": {
+        "#GeoProperty": "location.type",
+        "@": "location.value"
+      },
+      "pm25": {
+        "#Property": "pm25.type",
+        "@": "pm25.value",
+        "#GQ": "pm25.unitCode",
+        "@(1,dateObserved)": "pm25.observedAt"
+      },
+      "no2": {
+        "#Property": "no2.type",
+        "@": "no2.value",
+        "#GQ": "no2.unitCode",
+        "@(1,dateObserved)": "no2.observedAt"
+      },
+      "*": {
+        "#Property": "&1.type",
+        "@": "&1.value"
+      }
+    }
+  },
+  {
+    "operation": "default",
+    "spec": {
+      "@context": ["@@SDM_CONTEXT@@", "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.8.jsonld"]
+    }
+  }
+]

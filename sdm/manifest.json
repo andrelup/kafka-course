@@ -1,0 +1,174 @@
+{
+  "files": [
+    {
+      "local": "data-models/common-schema.json",
+      "repo": "smart-data-models/data-models",
+      "path": "common-schema.json",
+      "commit": "0d6a46d80524c2176519509bdbc71d1d7c35379b",
+      "sha256": "fdeb3bd55b8fe0a13ca57a5565fb6595f20ae3a658cc7247cc365d6868dc0075",
+      "ref_urls": [
+        "https://smart-data-models.github.io/data-models/common-schema.json"
+      ]
+    },
+    {
+      "local": "dataModel.Environment/Environment-schema.json",
+      "repo": "smart-data-models/dataModel.Environment",
+      "path": "Environment-schema.json",
+      "commit": "669a44ba1c8cd8104e2fcd7fe4069cfc264813e8",
+      "sha256": "2334da5042dbdb87c8f0059febac5adcb4e545f1e7366d071a2b8100f32e0aa3",
+      "ref_urls": [
+        "https://raw.githubusercontent.com/smart-data-models/dataModel.Environment/master/Environment-schema.json",
+        "https://smart-data-models.github.io/dataModel.Environment/Environment-schema.json"
+      ]
+    },
+    {
+      "local": "dataModel.Environment/AirQualityObserved/schema.json",
+      "repo": "smart-data-models/dataModel.Environment",
+      "path": "AirQualityObserved/schema.json",
+      "commit": "669a44ba1c8cd8104e2fcd7fe4069cfc264813e8",
+      "sha256": "fbe0f2551929b38397ec7d321e5e84d9ddd62e006b236e97bf751c952c130fbf",
+      "ref_urls": []
+    },
+    {
+      "local": "dataModel.Environment/AirQualityObserved/examples/example.json",
+      "repo": "smart-data-models/dataModel.Environment",
+      "path": "AirQualityObserved/examples/example.json",
+      "commit": "669a44ba1c8cd8104e2fcd7fe4069cfc264813e8",
+      "sha256": "d9608027f6a11011f1f307abbca44e75fbcce97d09e5ccf15a4b9a3fedb08d86",
+      "ref_urls": []
+    },
+    {
+      "local": "dataModel.Environment/IndoorEnvironmentObserved/schema.json",
+      "repo": "smart-data-models/dataModel.Environment",
+      "path": "IndoorEnvironmentObserved/schema.json",
+      "commit": "669a44ba1c8cd8104e2fcd7fe4069cfc264813e8",
+      "sha256": "3a1d4a8f013e1976a2da3f9b1f5a78d3545d9d68e5555507e82cbc4dd6360ed2",
+      "ref_urls": []
+    },
+    {
+      "local": "dataModel.Environment/IndoorEnvironmentObserved/examples/example.json",
+      "repo": "smart-data-models/dataModel.Environment",
+      "path": "IndoorEnvironmentObserved/examples/example.json",
+      "commit": "669a44ba1c8cd8104e2fcd7fe4069cfc264813e8",
+      "sha256": "7def80c68adf0dedcf4c2a8b783f6f7ecb81349b826c789060db18a3b1c611e2",
+      "ref_urls": []
+    },
+    {
+      "local": "dataModel.Device/DeviceMeasurement/schema.json",
+      "repo": "smart-data-models/dataModel.Device",
+      "path": "DeviceMeasurement/schema.json",
+      "commit": "934d10b6eac7d7bebf80d34d5f07ac15f600fb15",
+      "sha256": "3d028d3e18038d5fec4b7232ca1c0fdf7cffb8f7b7e47203389bab8ce7aa61d7",
+      "ref_urls": []
+    },
+    {
+      "local": "dataModel.Device/DeviceMeasurement/examples/example.json",
+      "repo": "smart-data-models/dataModel.Device",
+      "path": "DeviceMeasurement/examples/example.json",
+      "commit": "934d10b6eac7d7bebf80d34d5f07ac15f600fb15",
+      "sha256": "7d0d4ba21a0e0cf9482e2fb7256a6a8f8c03b3448a6654cb8040e38ebe236abe",
+      "ref_urls": []
+    },
+    {
+      "local": "dataModel.ManufacturingMachine/ManufacturingMachine/schema.json",
+      "repo": "smart-data-models/dataModel.ManufacturingMachine",
+      "path": "ManufacturingMachine/schema.json",
+      "commit": "dcf8d55a5643deaeebee467c80dd146830fd8091",
+      "sha256": "4f43c08719c2b170c9e1087a4f3a941cc540f7846b23f5719bd66b88401e0b31",
+      "ref_urls": []
+    },
+    {
+      "local": "dataModel.ManufacturingMachine/ManufacturingMachine/examples/example.json",
+      "repo": "smart-data-models/dataModel.ManufacturingMachine",
+      "path": "ManufacturingMachine/examples/example.json",
+      "commit": "dcf8d55a5643deaeebee467c80dd146830fd8091",
+      "sha256": "9a576da60afdb31496800e5a03ab90b7b9de7fa9eb4adc09f53f334de3737c6f",
+      "ref_urls": []
+    },
+    {
+      "local": "dataModel.ManufacturingMachine/ManufacturingMachineOperation/schema.json",
+      "repo": "smart-data-models/dataModel.ManufacturingMachine",
+      "path": "ManufacturingMachineOperation/schema.json",
+      "commit": "dcf8d55a5643deaeebee467c80dd146830fd8091",
+      "sha256": "73c633dffd56ea3563c170cbd884daa37b0f58389f4b314b47c7af12ccb677bd",
+      "ref_urls": []
+    },
+    {
+      "local": "dataModel.ManufacturingMachine/ManufacturingMachineOperation/examples/example.json",
+      "repo": "smart-data-models/dataModel.ManufacturingMachine",
+      "path": "ManufacturingMachineOperation/examples/example.json",
+      "commit": "dcf8d55a5643deaeebee467c80dd146830fd8091",
+      "sha256": "942d3293c09e23be61229f1cc0600ff849d703ca6f6ecc547a8819d59ccde6a2",
+      "ref_urls": []
+    },
+    {
+      "local": "dataModel.Organization/Organization/schema.json",
+      "repo": "smart-data-models/dataModel.Organization",
+      "path": "Organization/schema.json",
+      "commit": "5268ca7966d8172dfd462c1c744fc6fa12f9d065",
+      "sha256": "6d3094de9eaa5590c00290ac0af8b49f0295e7637dada9895cbf47f622c88c9c",
+      "ref_urls": []
+    },
+    {
+      "local": "dataModel.Organization/Organization/examples/example.json",
+      "repo": "smart-data-models/dataModel.Organization",
+      "path": "Organization/examples/example.json",
+      "commit": "5268ca7966d8172dfd462c1c744fc6fa12f9d065",
+      "sha256": "fc9ec3bf284b55716b66732afeac15b06121150a663b860135bb742a6b3f89c7",
+      "ref_urls": []
+    },
+    {
+      "local": "dataModel.PredictiveMaintenance/InventoryItem/schema.json",
+      "repo": "smart-data-models/dataModel.PredictiveMaintenance",
+      "path": "InventoryItem/schema.json",
+      "commit": "c263c2a6a968b5845c7c3f29946cf1f063edc4b8",
+      "sha256": "d1b5b85b595d09e94f0d933c52f7d8f07f9396c968efdc62081c425f4d1403e4",
+      "ref_urls": []
+    },
+    {
+      "local": "dataModel.PredictiveMaintenance/InventoryItem/examples/example.json",
+      "repo": "smart-data-models/dataModel.PredictiveMaintenance",
+      "path": "InventoryItem/examples/example.json",
+      "commit": "c263c2a6a968b5845c7c3f29946cf1f063edc4b8",
+      "sha256": "e1da4b8d27f046d1e8efe795f42c9ff0d49bfeba52abb09db9b41b8ace809267",
+      "ref_urls": []
+    }
+  ],
+  "models": {
+    "AirQualityObserved": {
+      "schema": "dataModel.Environment/AirQualityObserved/schema.json",
+      "example": "dataModel.Environment/AirQualityObserved/examples/example.json",
+      "context": "https://raw.githubusercontent.com/smart-data-models/dataModel.Environment/669a44ba1c8cd8104e2fcd7fe4069cfc264813e8/context.jsonld"
+    },
+    "IndoorEnvironmentObserved": {
+      "schema": "dataModel.Environment/IndoorEnvironmentObserved/schema.json",
+      "example": "dataModel.Environment/IndoorEnvironmentObserved/examples/example.json",
+      "context": "https://raw.githubusercontent.com/smart-data-models/dataModel.Environment/669a44ba1c8cd8104e2fcd7fe4069cfc264813e8/context.jsonld"
+    },
+    "DeviceMeasurement": {
+      "schema": "dataModel.Device/DeviceMeasurement/schema.json",
+      "example": "dataModel.Device/DeviceMeasurement/examples/example.json",
+      "context": "https://raw.githubusercontent.com/smart-data-models/dataModel.Device/934d10b6eac7d7bebf80d34d5f07ac15f600fb15/context.jsonld"
+    },
+    "ManufacturingMachine": {
+      "schema": "dataModel.ManufacturingMachine/ManufacturingMachine/schema.json",
+      "example": "dataModel.ManufacturingMachine/ManufacturingMachine/examples/example.json",
+      "context": "https://raw.githubusercontent.com/smart-data-models/dataModel.ManufacturingMachine/dcf8d55a5643deaeebee467c80dd146830fd8091/context.jsonld"
+    },
+    "ManufacturingMachineOperation": {
+      "schema": "dataModel.ManufacturingMachine/ManufacturingMachineOperation/schema.json",
+      "example": "dataModel.ManufacturingMachine/ManufacturingMachineOperation/examples/example.json",
+      "context": "https://raw.githubusercontent.com/smart-data-models/dataModel.ManufacturingMachine/dcf8d55a5643deaeebee467c80dd146830fd8091/context.jsonld"
+    },
+    "Organization": {
+      "schema": "dataModel.Organization/Organization/schema.json",
+      "example": "dataModel.Organization/Organization/examples/example.json",
+      "context": "https://raw.githubusercontent.com/smart-data-models/dataModel.Organization/5268ca7966d8172dfd462c1c744fc6fa12f9d065/context.jsonld"
+    },
+    "InventoryItem": {
+      "schema": "dataModel.PredictiveMaintenance/InventoryItem/schema.json",
+      "example": "dataModel.PredictiveMaintenance/InventoryItem/examples/example.json",
+      "context": "https://raw.githubusercontent.com/smart-data-models/dataModel.PredictiveMaintenance/c263c2a6a968b5845c7c3f29946cf1f063edc4b8/context.jsonld"
+    }
+  }
+}
