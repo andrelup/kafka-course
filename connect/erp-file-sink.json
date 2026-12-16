@@ -1,6 +1,0 @@
-{
-  "connector.class": "org.apache.kafka.connect.file.FileStreamSinkConnector",
-  "tasks.max": "1",
-  "topics": "erp.customers,erp.invoices,erp.invoice-lines",
-  "file": "/data/output/erp.jsonl"
-}
