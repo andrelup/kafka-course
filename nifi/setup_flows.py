@@ -126,7 +126,8 @@ def opcua_flow(g: Group, services: Services) -> None:
     # unmatched (mapping-failed)
     route = g.processor(ROUTE_ON_ATTRIBUTE, "Route by variable", 0, 650, {
         "Routing Strategy": "Route to Property name",
-        "+machine": "${opcua.variable:equals('running')}",
+        "+machine": "${opcua.variable:equals('running'):and(${opcua.running:equals('true'):or(${opcua.running:equals('false')})})}",
+        "+machine-bad-value": "${opcua.variable:equals('running'):and(${opcua.running:equals('true'):or(${opcua.running:equals('false')}):not()})}",
         "+measurement": "${opcua.variable:isEmpty():not():and(${opcua.variable:equals('running'):not()})}",
     })
     g.chain(listen, "success", entry)
@@ -135,6 +136,11 @@ def opcua_flow(g: Group, services: Services) -> None:
     g.connect(fields, quarantine["invalid-json"], ["failure"])                 # not JSON
     g.connect(fields, quarantine["mapping-failed"], ["unmatched"])
     g.connect(route, quarantine["mapping-failed"], ["unmatched"])              # no variable name
+    # "running" whose value is not true/false: no state can be derived, so it must not become "stopped"
+    bad_value = g.processor(UPDATE_ATTRIBUTE, "Expected model: ManufacturingMachine (bad running value)", 900, 800, {
+        "+quarantine.model": "ManufacturingMachine",
+    })
+    g.chain(route, "machine-bad-value", bad_value, "success", quarantine["mapping-failed"])
 
     for i, (branch, model_type, spec) in enumerate(OPCUA_BRANCHES):
         x = i * 450

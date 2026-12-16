@@ -29,7 +29,7 @@ UNITS_NAMESPACE = "http://www.opcfoundation.org/UA/units/un/cefact"
 
 
 async def add_var(ns, parent, machine, name, value, variant_type, unit=None):
-    # String node ids like "ns=2;s=PRESS-01.temperature" are easy to read in OPC-UA clients
+    # String node ids like "ns=1;s=PRESS-01.temperature" are easy to read in OPC-UA clients
     var = await parent.add_variable(ua.NodeId(f"{machine}.{name}", ns), ua.QualifiedName(name, ns),
                                     ua.Variant(value, variant_type))
     if unit:
