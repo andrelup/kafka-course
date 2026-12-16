@@ -9,6 +9,7 @@
                     other variables -> DeviceMeasurement
       ERP           PostgreSQL #{erp.database}, polled every 10 s by updated_at:
                     customers -> Organization, work_orders -> ManufacturingMachineOperation
+      Inventory     MongoDB #{inventory.database}, snapshot every 60 s: one InventoryItem per stock entry
 
 Everything that changes between participants (participant id, listening ports, database names,
 topic names) comes from the Parameter Context (#{...}), so the flows are the same for all of them.
@@ -42,8 +43,13 @@ ROUTE_ON_ATTRIBUTE = "org.apache.nifi.processors.standard.RouteOnAttribute"
 LOOKUP_ATTRIBUTE = "org.apache.nifi.processors.standard.LookupAttribute"
 QUERY_TABLE = "org.apache.nifi.processors.standard.QueryDatabaseTableRecord"
 SPLIT_JSON = "org.apache.nifi.processors.standard.SplitJson"
+GET_MONGO = "org.apache.nifi.processors.mongodb.GetMongo"
 
 POSTGRES_DRIVER = "/opt/nifi/drivers/postgresql.jar"   # added by nifi/Dockerfile
+
+# Only the product fields the Jolt spec maps are read (category, unitPrice, currency and reorderPoint stay in
+# MongoDB, so they never enter NiFi nor a quarantine body); _id stays excluded
+INVENTORY_PROJECTION = '{"_id": 0, "sku": 1, "name": 1, "stock.warehouse": 1, "stock.quantity": 1, "updatedAt": 1}'
 
 # Ids of the controller services every source flow shares, created at the participant group level
 Services = namedtuple("Services", "kafka schemas devices")
@@ -220,12 +226,61 @@ def erp_flow(g: Group, services: Services) -> None:
         g.connect(to_sdm, quarantine["mapping-failed"], ["failure"])
 
 
+def inventory_flow(g: Group, services: Services) -> None:
+    """Inventory (MongoDB): a snapshot of the products every 60 s. Jolt 1 turns one product into an array with
+    one InventoryItem per stock entry, SplitJson separates them, and each item goes through the common SDM tail
+    on its own. A failing item is quarantined alone: raw.payload is still the whole product document, because
+    the split items inherit the attributes of their parent."""
+    quarantine = g.quarantine(services.kafka, 450, 1100, reasons=("mapping-failed", "sdm-invalid"))
+    # the participant's database comes from the Parameter Context, so the definition is the same for all
+    mongo = g.service("org.apache.nifi.mongodb.MongoDBControllerService", "MongoDB (Inventory)", {
+        "Mongo URI": "mongodb://mongo:27017/?authSource=admin",
+        "Database User": os.getenv("MONGO_USER", "nebula"),
+        "Password": os.getenv("MONGO_PASSWORD") or sys.exit("Set MONGO_PASSWORD in .env"),
+    })
+    get = g.processor(GET_MONGO, "Stock snapshot (products)", 0, 0, {
+        "Client Service": mongo,
+        "Mongo Database Name": "#{inventory.database}",
+        "Mongo Collection Name": "products",
+        "Projection": INVENTORY_PROJECTION,
+        "JSON Type": lambda d: allowed(d[key_of(d, "JSON Type")], "standard"),
+        "Date Format": "yyyy-MM-dd'T'HH:mm:ssXXX",   # SimpleDateFormat: UTC is written as "Z"
+    }, auto_terminate=["original"], schedule="60 sec")
+    entry = g.entry("inventory", 0, 150)
+    model = g.processor(UPDATE_ATTRIBUTE, "Expected model: InventoryItem", 0, 450, {
+        "+quarantine.model": "InventoryItem",
+    })
+    to_items = g.jolt("products to InventoryItem key-values", "inventory-products.kv.jolt.json", 0, 600)
+    # a product without stock (missing or empty) gives no item at all: it must not vanish silently
+    count = g.processor(EVALUATE_JSON_PATH, "Count the items", 0, 750, {
+        "Destination": "flowfile-attribute",
+        "+item.count": "$.length()",
+    })
+    route = g.processor(ROUTE_ON_ATTRIBUTE, "Has items?", 0, 900, {
+        "Routing Strategy": "Route to Property name",
+        "+has-items": "${item.count:gt(0)}",
+    })
+    split = g.processor(SPLIT_JSON, "One message per item", 450, 450,
+                        {"JsonPath Expression": "$.*"}, auto_terminate=["original"])
+    tail = g.sdm_tail("InventoryItem", services.schemas, services.kafka, quarantine, 450, 600)
+    g.chain(get, "success", entry)
+    g.chain(g.entry_out(entry), "matched", model, "success", to_items, "success", count, "matched",
+            route, "has-items", split, "split", tail)
+    g.connect(get, quarantine["mapping-failed"], ["failure"])
+    g.connect(g.entry_out(entry), quarantine["mapping-failed"], ["unmatched"])   # empty document
+    g.connect(to_items, quarantine["mapping-failed"], ["failure"])
+    g.connect(count, quarantine["mapping-failed"], ["unmatched", "failure"])
+    g.connect(route, quarantine["mapping-failed"], ["unmatched"])                # no stock entries
+    g.connect(split, quarantine["mapping-failed"], ["failure"])
+
+
 # Source flows, one child group each: (group name, build function).
 # build(group: Group, services: Services) adds the processors of one source to its child group.
 FLOWS = [
     ("IoT HTTP", iot_http_flow),
     ("OPC-UA", opcua_flow),
     ("ERP", erp_flow),
+    ("Inventory", inventory_flow),
 ]
 
 
