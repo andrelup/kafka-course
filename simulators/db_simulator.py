@@ -113,7 +113,9 @@ def update_customer(pg):
 
 
 def new_customer(pg):
-    n = pg.execute("SELECT count(*) + 1 FROM customers").fetchone()[0]
+    # the highest numeric suffix + 1 never collides (a count would, once rows have been deleted);
+    # the tax id is derived from the same number, so it stays unique too
+    n = pg.execute("SELECT coalesce(max(substring(customer_id from '[0-9]+$')::int), 0) + 1 FROM customers").fetchone()[0]
     city, postal_code = random.choice(CITIES)
     customer_id = f"C-{n:04d}"
     pg.execute("INSERT INTO customers (customer_id, name, tax_id, email, phone, street, city, postal_code, segment) "
