@@ -13,6 +13,8 @@ class RegisterSinksTest(unittest.TestCase):
         self.assertEqual(sorted(cfg), ["org-a.cuarentena-file-sink", "org-a.curated-file-sink",
                                        "org-b.cuarentena-file-sink", "org-b.curated-file-sink"])
         self.assertEqual(cfg["org-a.curated-file-sink"]["file"], "/data/output/org-a.curated.jsonl")
+        # quarantine bodies are not always JSON: that file is a plain log
+        self.assertEqual(cfg["org-b.cuarentena-file-sink"]["file"], "/data/output/org-b.cuarentena.log")
 
     def test_config_values(self):
         c = sink_configs({"org-b": {}})["org-b.cuarentena-file-sink"]
