@@ -15,7 +15,7 @@ official **FIWARE Smart Data Models** (SDM) in **NGSI-LD normalized** format.
  HTTP IoT devices    iot_simulator.py ─────────────── POST :8081/iot ───┐
  OPC-UA machines     simulators/opcua_server.py                          │
                      └─ simulators/opcua_agent.py ─── POST :8082/opcua ─┤      org-a.curated   (valid SDM entities)
- ERP (PostgreSQL)    erp_org_a: customers, work_orders  (incremental) ───├─> NiFi ─> Kafka ─> Kafka Connect ─> connect_output/*.jsonl
+ ERP (PostgreSQL)    erp_org_a: customers, work_orders  (incremental) ───├─> NiFi ─> Kafka ─> Kafka Connect ─> connect_output/*
  Inventory (MongoDB) inventory_org_a: products + stock   (snapshot)  ────┘  (Jolt +  org-a.cuarentena (rejected inputs + reason headers)
                      simulators/db_simulator.py writes to both databases    SDM validation)
 ```
@@ -34,7 +34,8 @@ official **FIWARE Smart Data Models** (SDM) in **NGSI-LD normalized** format.
   Nothing official is ever edited, and we add no range or plausibility rules of our own.
 - **Kafka** (`cp-kafka` KRaft, single node, with a healthcheck). Host clients use `localhost:9092`, containers
   use `kafka:29092`.
-- **Kafka Connect** writes each topic to its own file in `./connect_output` (`connect/register_sinks.py`).
+- **Kafka Connect** writes each topic to its own file in `./connect_output` (`connect/register_sinks.py`):
+  `<participant>.curated.jsonl` and `<participant>.cuarentena.log` (quarantine bodies are not always valid JSON).
   `FileStreamSinkConnector` writes the message body only, never the headers.
 - **PostgreSQL** (`postgres:17`) and **MongoDB** (`mongo:8`) hold one database per participant
   (`erp_org_a`, `erp_org_b`, `inventory_org_a`, `inventory_org_b`), created and seeded by `db/postgres/init.sql`
@@ -85,6 +86,9 @@ Notes worth remembering:
 - NiFi 2.x has no built-in OPC-UA processor, hence the **agent/gateway** pattern (like OPC Publisher,
   Kepware or Node-RED at the edge): the agent is an OPC-UA client that subscribes to the PLC's variables and
   forwards the value plus its `EngineeringUnits` (UN/CEFACT code) to NiFi.
+- Known limits of quarantine: non-UTF-8 bytes in a body are replaced; bodies are cut at 1 MB with no marker;
+  a record Kafka rejects permanently (larger than about 1 MB) loops on PublishKafka `failure` forever;
+  the inventory snapshot re-quarantines the same bad item every 60 s.
 - On Windows use `127.0.0.1`, not `localhost`, in HTTP clients: `localhost` tries IPv6 first and the
   ports are bound to IPv4 only (+2 s per request).
 
@@ -101,7 +105,7 @@ Notes worth remembering:
 | Header | Content |
 |---|---|
 | `quarantine.reason` | `invalid-json` · `unknown-device` · `mapping-failed` · `sdm-invalid` |
-| `quarantine.errors` | `json.validation.errors` from ValidateJson, or the failing step's message |
+| `quarantine.errors` | a fixed description of the reason; only `sdm-invalid` carries the validator's `json.validation.errors` |
 | `quarantine.source` | `iot-http` · `opcua` · `erp` · `inventory` |
 | `quarantine.model` | expected SDM type, when known |
 | `quarantine.entity` | id of the entity that failed, when known |
@@ -153,6 +157,8 @@ docker exec kafka kafka-console-consumer --bootstrap-server localhost:9092 --top
 
 python -m unittest discover -s tests/unit -t .    # unit tests (no containers needed)
 python -m unittest tests.e2e.test_nifi_setup      # e2e tests need the compose stack and the NiFi flows
+python -m unittest discover -s tests/e2e -t .     # the full e2e suite (E2E_PARTICIPANT=org-b for the other one)
+# test_participants needs both participants deployed
 ```
 
 Phase-1 leftovers: if the old connectors and topics still exist, `register_sinks.py` deletes the connectors;

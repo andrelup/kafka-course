@@ -18,7 +18,7 @@ Two simulated organizations (`org-a`, `org-b`) each publish their data to Kafka 
                       <participant>.cuarentena  rejected inputs, reason in the headers
                   │
                   ▼
-            Kafka Connect: one file sink per topic ──> connect_output/<topic>.jsonl
+            Kafka Connect: one file sink per topic ──> connect_output/<topic>.jsonl (curated) or .log (cuarentena)
 ```
 
 | Source | Smart Data Model |
@@ -59,8 +59,9 @@ docker exec kafka kafka-console-consumer --bootstrap-server localhost:9092 --top
 Reseed the databases: `docker compose rm -sf postgres mongo`, remove the `streamstore_postgres_data` and
 `streamstore_mongo_data` volumes, and `docker compose up -d`.
 
-Tests: `python -m unittest discover -s tests/unit -t .` (unit) and `python -m unittest tests.e2e.test_nifi_setup`
-(needs the stack running).
+Tests: `python -m unittest discover -s tests/unit -t .` (unit) and `python -m unittest discover -s tests/e2e -t .`
+(full e2e suite; needs the stack running and the flows deployed). Set `E2E_PARTICIPANT=org-b` to run it
+against the other participant. `test_participants` needs both participants deployed.
 
 Upgrading from Phase 1: the old topics (`iot.measurements`, `erp.*`, `inventory.stock`) and connectors are
 removed; see "Phase-1 leftovers" in [CLAUDE.md](CLAUDE.md).
