@@ -1,0 +1,30 @@
+[
+  {
+    "operation": "shift",
+    "spec": {
+      "ApplicationUri": "source",
+      "Object": "machine"
+    }
+  },
+  {
+    "operation": "default",
+    "spec": {
+      "type": "ManufacturingMachine",
+      "status": "${opcua.running:equals('true'):ifElse('running','stopped')}",
+      "online": true,
+      "dataProvider": "${participant.id}"
+    }
+  },
+  {
+    "operation": "modify-overwrite-beta",
+    "spec": {
+      "id": "=concat('urn:ngsi-ld:ManufacturingMachine:${participant.id}:',@(1,machine))"
+    }
+  },
+  {
+    "operation": "remove",
+    "spec": {
+      "machine": ""
+    }
+  }
+]

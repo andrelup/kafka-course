@@ -1,0 +1,36 @@
+[
+  {
+    "operation": "shift",
+    "spec": {
+      "ApplicationUri": "source",
+      "Object": "machine",
+      "DisplayName": ["variable", "controlledProperty"],
+      "EngineeringUnits": "unit",
+      "Value": {
+        "Value": "numValue",
+        "SourceTimestamp": "dateObserved"
+      }
+    }
+  },
+  {
+    "operation": "default",
+    "spec": {
+      "type": "DeviceMeasurement",
+      "dataProvider": "${participant.id}"
+    }
+  },
+  {
+    "operation": "modify-overwrite-beta",
+    "spec": {
+      "id": "=concat('urn:ngsi-ld:DeviceMeasurement:${participant.id}:',@(1,machine),'.',@(1,variable))",
+      "refDevice": "=concat('urn:ngsi-ld:ManufacturingMachine:${participant.id}:',@(1,machine))"
+    }
+  },
+  {
+    "operation": "remove",
+    "spec": {
+      "machine": "",
+      "variable": ""
+    }
+  }
+]
