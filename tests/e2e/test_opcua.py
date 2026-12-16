@@ -69,6 +69,38 @@ class OpcUaTest(unittest.TestCase):
         self.assertEqual(entity["source"]["value"], f"urn:{PARTICIPANT}:line-1")
         self.assertEqual(check_entity(entity, participant=PARTICIPANT), [])
 
+    def test_running_true_sets_running(self):
+        ts = unique_ts()
+        key = f"{MACHINE}:PRESS-01"
+        with TopicWatcher(CURATED) as watcher:
+            self.send(reading("running", True, ts))
+            msg = watcher.wait_for(lambda m: m.key == key and as_json(m)["status"]["value"] == "running")
+        self.assertEqual(check_entity(as_json(msg), participant=PARTICIPANT), [])
+
+    def assert_mapping_failed_once(self, payload: dict, model: str | None) -> None:
+        """The payload is quarantined once as mapping-failed with its exact body, and no entity is curated."""
+        body = json.dumps(payload).encode("utf-8")
+        same_body = lambda m: m.value == body.decode("utf-8")
+        ts = payload["Value"]["SourceTimestamp"]
+        with TopicWatcher(QUARANTINE) as quarantine, TopicWatcher(CURATED) as curated:
+            self.assertEqual(post(CONF["opcua_agent_port"], "opcua", body), 200)
+            msg = quarantine.wait_for(same_body)
+            self.assertEqual(msg.headers.get("quarantine.reason"), "mapping-failed")
+            self.assertEqual(msg.headers.get("quarantine.source"), "opcua")
+            self.assertEqual(msg.headers.get("quarantine.model"), model)
+            with self.assertRaisesRegex(AssertionError, "no matching message"):   # no second copy
+                quarantine.wait_for(same_body, timeout=2)
+            with self.assertRaisesRegex(AssertionError, "no matching message"):   # no entity
+                curated.wait_for(lambda m: ts in m.value, timeout=3)
+
+    def test_missing_display_name_is_quarantined(self):
+        payload = reading("pressure", 153.9, unique_ts(), "BAR")
+        del payload["DisplayName"]
+        self.assert_mapping_failed_once(payload, None)
+
+    def test_non_boolean_running_is_quarantined(self):
+        self.assert_mapping_failed_once(reading("running", "N/A", unique_ts()), "ManufacturingMachine")
+
     def test_non_numeric_value_is_quarantined(self):
         body = json.dumps(reading("pressure", "N/A", unique_ts(), "BAR")).encode("utf-8")
         with TopicWatcher(QUARANTINE) as watcher:

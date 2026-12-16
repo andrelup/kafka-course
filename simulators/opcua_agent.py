@@ -7,7 +7,7 @@ NiFi 2.x has no built-in OPC-UA processor, so, as in real plants
   2. browses every machine object under Objects and subscribes to its variables,
   3. forwards each data change to NiFi as JSON (format inspired by OPC Publisher):
 
-     {"ApplicationUri": "urn:org-a:line-1", "NodeId": "ns=2;s=PRESS-01.temperature",
+     {"ApplicationUri": "urn:org-a:line-1", "NodeId": "ns=1;s=PRESS-01.temperature",
       "Object": "PRESS-01", "DisplayName": "temperature", "EngineeringUnits": "CEL",
       "Value": {"Value": 71.3, "StatusCode": "Good", "SourceTimestamp": "2026-..."}}
 
