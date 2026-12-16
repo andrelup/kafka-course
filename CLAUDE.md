@@ -72,8 +72,9 @@ entity ids are `urn:ngsi-ld:<Type>:<participant>:<local id>`, so they never coll
 Notes worth remembering:
 - Our sources adapt to the SDM, never the other way round. Fields a model does not define are dropped:
   customers' `email`, `phone`, `segment`; products' `category`, `unitPrice`, `currency`, `reorderPoint`.
-- **Data minimisation:** the ERP query reads only the mapped columns (`Columns to Return`) and the Mongo
-  query uses a projection, so the dropped fields never enter NiFi, nor a quarantine body.
+- **Data minimisation (ERP):** the ERP query reads only the mapped columns (`Columns to Return`), so customers'
+  `email`, `phone` and `segment` never enter NiFi, nor a quarantine body. The inventory source reads the whole
+  product document, so a failing item is quarantined with it complete.
 - IoT device locations come from a device registry (`participants.json`); an unregistered id is quarantined.
 - `iot_simulator.py` has a faulty sensor, `TEMP-003`, that now and then sends a bad reading (truncated JSON,
   `"temp": "N/A"`, no `ts`, negative `hum`, or the unregistered `TEMP-999`) so quarantine has something to catch.
@@ -91,10 +92,10 @@ Notes worth remembering:
 
 - `<participant>.curated`: one NGSI-LD normalized entity per message, Kafka key = entity id.
 - `<participant>.cuarentena`: the **original input** as it entered the flow (HTTP body, the ERP row as JSON,
-  the projected Mongo product document: `sku`, `name`, `stock.warehouse`, `stock.quantity`, `updatedAt`),
+  the whole Mongo product document as stored, without `_id`),
   with the reason in Kafka **headers**. Only for analysis; nothing reprocesses it.
 - Every entity derived from an input ends up in exactly one topic. An inventory product gives several items:
-  each is handled alone, so a failing item is quarantined (once per failing item) with the projected
+  each is handled alone, so a failing item is quarantined (once per failing item) with the whole
   product document as body while the valid ones are published.
 
 | Header | Content |

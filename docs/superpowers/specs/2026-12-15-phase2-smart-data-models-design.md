@@ -153,9 +153,8 @@ Dropped because the models do not define them: customers' `email`, `phone`, `seg
   | `quarantine.at` | time the message was quarantined (ISO 8601 UTC) |
 
   **Inventory, one document → several entities (design call):** each `InventoryItem` is handled on its
-  own. Valid items are published; a failing item is quarantined with the **projected product
-  document** (the fields the mapping reads: `sku`, `name`, `stock.warehouse`, `stock.quantity`,
-  `updatedAt`) as body and its id in `quarantine.entity`. So a document can appear in both topics, and in
+  own. Valid items are published; a failing item is quarantined with the **whole original product
+  document** as body and its id in `quarantine.entity`. So a document can appear in both topics, and in
   quarantine once per failing item. Rejected: all-or-nothing per product (needs merge or wait/notify
   before publishing, the hardest part of the build for little gain) and quarantining only a slice of
   the document (no longer the original input).
