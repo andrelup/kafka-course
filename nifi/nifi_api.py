@@ -294,6 +294,7 @@ class Group:
         })
         keep = self.processor(EXTRACT_TEXT, "Keep the original body (raw.payload)", x, y + 150, {
             "+raw.payload": "(?s)^(.*)$",
+            "Include Capture Group 0": "false",   # otherwise the body is also stored in raw.payload.0 and .1
             "Maximum Capture Group Length": str(MAX_BODY),
             "Maximum Buffer Size": "1 MB",
         })
