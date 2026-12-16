@@ -229,8 +229,8 @@ def erp_flow(g: Group, services: Services) -> None:
 def inventory_flow(g: Group, services: Services) -> None:
     """Inventory (MongoDB): a snapshot of the products every 60 s. Jolt 1 turns one product into an array with
     one InventoryItem per stock entry, SplitJson separates them, and each item goes through the common SDM tail
-    on its own. A failing item is quarantined alone: raw.payload is still the whole product document, because
-    the split items inherit the attributes of their parent."""
+    on its own. A failing item is quarantined alone: raw.payload is still the projected product document
+    (only the fields INVENTORY_PROJECTION keeps), because the split items inherit the attributes of their parent."""
     quarantine = g.quarantine(services.kafka, 450, 1100, reasons=("mapping-failed", "sdm-invalid"))
     # the participant's database comes from the Parameter Context, so the definition is the same for all
     mongo = g.service("org.apache.nifi.mongodb.MongoDBControllerService", "MongoDB (Inventory)", {
