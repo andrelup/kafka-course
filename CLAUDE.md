@@ -174,6 +174,7 @@ the topics are removed with
 - Python: standard library where possible; extra deps go in `requirements.txt`.
 - Each NiFi flow is defined in code (`nifi/setup_flows.py`), never only by hand in the UI.
 - Official SDM files in `sdm/` are never edited by hand (re-run `fetch_sdm.py` after changing the pinned commits).
+- Architecture decisions are recorded as ADRs in `docs/adr/` (Nygard format); a new decision supersedes an old ADR, it never rewrites it.
 
 ## Roadmap
 
