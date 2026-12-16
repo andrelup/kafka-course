@@ -1,5 +1,5 @@
 """Inventory (MongoDB): every stock entry of a product becomes its own InventoryItem in <participant>.curated.
-An invalid item is quarantined alone, with the whole product document as body; the other items are curated.
+An invalid item is quarantined alone, with the projected product document as body; the other items are curated.
 
 Every test inserts a product with a random SKU and deletes it afterwards. NiFi takes a snapshot every 60 s.
 Needs the docker compose stack and the deployed flows: python nifi/setup_flows.py --participant org-a
@@ -65,7 +65,7 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(bad.headers["quarantine.reason"], "sdm-invalid")
         self.assertEqual(bad.headers["quarantine.source"], "inventory")
         self.assertEqual(bad.headers["quarantine.model"], "InventoryItem")
-        body = as_json(bad)   # the whole product document, not only the failing item
+        body = as_json(bad)   # the projected product document, not only the failing item
         self.assertEqual(body["sku"], sku)
         self.assertEqual([s["warehouse"] for s in body["stock"]], ["MAD-01", "BCN-01"])
 
