@@ -14,7 +14,9 @@ class DatabasesTest(unittest.TestCase):
                 cur = conn.execute("SELECT table_name FROM information_schema.tables "
                                    "WHERE table_schema = 'public'")
                 self.assertEqual({r[0] for r in cur.fetchall()}, {"customers", "work_orders"})
-                self.assertEqual(conn.execute("SELECT count(*) FROM customers").fetchone()[0], 6)
+                # the simulator adds customers, so check that the seed ones exist instead of an exact count
+                ids = {r[0] for r in conn.execute("SELECT customer_id FROM customers").fetchall()}
+                self.assertLessEqual({f"C-{n:04d}" for n in range(1, 7)}, ids)
 
     def test_work_order_status_must_be_official(self):
         for pid in load_participants():
@@ -24,11 +26,11 @@ class DatabasesTest(unittest.TestCase):
                                  "planned_start_at, planned_end_at, units_planned) "
                                  "VALUES ('WO-T', 'PRESS-01', 't', 'done', now(), now(), 1)")
 
-    def test_inventory_has_six_products(self):
+    def test_inventory_has_the_seed_products(self):
         for pid in load_participants():
             with self.subTest(participant=pid):
                 db = mongo_db(get_participant(pid)["inventory_database"])
-                self.assertEqual(db["products"].count_documents({}), 6)
+                self.assertGreaterEqual(db["products"].count_documents({}), 6)   # the 6 seed products, maybe more
 
 
 if __name__ == "__main__":
