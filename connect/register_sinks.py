@@ -19,11 +19,13 @@ def sink_configs(participants: dict[str, dict]) -> dict[str, dict]:
     for pid in participants:
         for kind in ("curated", "cuarentena"):
             topic = f"{pid}.{kind}"
+            # quarantine bodies can be non-JSON, truncated or multi-line, so that file is a plain log
+            extension = "jsonl" if kind == "curated" else "log"
             configs[f"{topic}-file-sink"] = {
                 "connector.class": "org.apache.kafka.connect.file.FileStreamSinkConnector",
                 "tasks.max": "1",
                 "topics": topic,
-                "file": f"/data/output/{topic}.jsonl",
+                "file": f"/data/output/{topic}.{extension}",
             }
     return configs
 
