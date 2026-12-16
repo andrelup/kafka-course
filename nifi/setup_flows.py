@@ -60,10 +60,15 @@ OPCUA_BRANCHES = (
     ("measurement", "DeviceMeasurement", "opcua-measurement.kv.jolt.json"),
 )
 
-# ERP tables (spec 7.1): (table, SDM type, Jolt 1 spec); both are read by their max-value column updated_at
+# ERP tables (spec 7.1): (table, SDM type, Jolt 1 spec, columns to read); both are read by their max-value
+# column updated_at. Only the columns the Jolt spec maps are read, so the dropped ones (customers' email,
+# phone, segment) never enter NiFi, nor a quarantine body.
 ERP_TABLES = (
-    ("customers", "Organization", "erp-customers.kv.jolt.json"),
-    ("work_orders", "ManufacturingMachineOperation", "erp-work-orders.kv.jolt.json"),
+    ("customers", "Organization", "erp-customers.kv.jolt.json",
+     "customer_id,name,tax_id,street,city,postal_code,country,created_at,updated_at"),
+    ("work_orders", "ManufacturingMachineOperation", "erp-work-orders.kv.jolt.json",
+     "work_order_id,machine_id,operation_type,description,status,result,planned_start_at,planned_end_at,"
+     "started_at,ended_at,units_planned,units_produced,created_at,updated_at"),
 )
 
 
@@ -169,7 +174,7 @@ def opcua_flow(g: Group, services: Services) -> None:
 def erp_flow(g: Group, services: Services) -> None:
     """ERP (PostgreSQL): each table is polled by updated_at, one FlowFile per row, Jolt 1 to SDM key-values,
     then the common SDM tail. A row cannot be empty nor unknown, so only mapping-failed and sdm-invalid."""
-    quarantine = g.quarantine(services.kafka, 450, 700, reasons=("mapping-failed", "sdm-invalid"))
+    quarantine = g.quarantine(services.kafka, 450, 1000, reasons=("mapping-failed", "sdm-invalid"))
     # the database comes from the Parameter Context, so the definition is the same for every participant
     dbcp = g.service("org.apache.nifi.dbcp.DBCPConnectionPool", "PostgreSQL (ERP)", {
         "Database Connection URL": "jdbc:postgresql://postgres:5432/#{erp.database}",
@@ -184,26 +189,32 @@ def erp_flow(g: Group, services: Services) -> None:
         "Date Format": "yyyy-MM-dd",
         "Timestamp Format": "yyyy-MM-dd'T'HH:mm:ssxxx",
     })
-    for i, (table, model_type, spec) in enumerate(ERP_TABLES):
+    for i, (table, model_type, spec, columns) in enumerate(ERP_TABLES):
         x = i * 450
         query = g.processor(QUERY_TABLE, f"Read new/changed rows: {table}", x, 0, {
             "Database Connection Pooling Service": dbcp,
             "Table Name": table,
+            "Columns to Return": columns,
             "Maximum-value Columns": "updated_at",
             "Record Writer": writer,
             "Use Avro Logical Types": "true",   # timestamps keep their type, so the writer formats them
         }, schedule="10 sec")
-        split = g.processor(SPLIT_JSON, f"One message per row ({table})", x, 150,
-                            {"JsonPath Expression": "$.*"}, auto_terminate=["original"])
-        entry = g.entry("erp", x, 300)
-        # from here on the expected model is known, also for Jolt 1 failures
-        model = g.processor(UPDATE_ATTRIBUTE, f"Expected model: {model_type} ({table})", x, 550, {
+        # The query result (a JSON array) gets its own entry, so a SplitJson failure is quarantined with
+        # that body and with quarantine.source and quarantine.model; the entry after the split then
+        # replaces raw.payload by the row alone.
+        batch = g.entry("erp", x, 150)
+        model = g.processor(UPDATE_ATTRIBUTE, f"Expected model: {model_type} ({table})", x, 450, {
             "+quarantine.model": model_type,
         })
-        to_sdm = g.jolt(f"{table} to {model_type} key-values", spec, x, 700)
-        tail = g.sdm_tail(model_type, services.schemas, services.kafka, quarantine, x, 850)
-        g.chain(query, "success", split, "split", entry)
-        g.chain(g.entry_out(entry), "matched", model, "success", to_sdm, "success", tail)
+        split = g.processor(SPLIT_JSON, f"One message per row ({table})", x, 600,
+                            {"JsonPath Expression": "$.*"}, auto_terminate=["original"])
+        entry = g.entry("erp", x, 750)
+        to_sdm = g.jolt(f"{table} to {model_type} key-values", spec, x, 1000)
+        tail = g.sdm_tail(model_type, services.schemas, services.kafka, quarantine, x, 1150)
+        g.chain(query, "success", batch)
+        g.chain(g.entry_out(batch), "matched", model, "success", split, "split", entry)
+        g.chain(g.entry_out(entry), "matched", to_sdm, "success", tail)
+        g.connect(g.entry_out(batch), quarantine["mapping-failed"], ["unmatched"])   # empty result
         g.connect(split, quarantine["mapping-failed"], ["failure"])
         g.connect(g.entry_out(entry), quarantine["mapping-failed"], ["unmatched"])   # empty row
         g.connect(to_sdm, quarantine["mapping-failed"], ["failure"])

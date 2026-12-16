@@ -105,10 +105,11 @@ def dispatch(products):
 
 
 def update_customer(pg):
-    row = pg.execute("UPDATE customers SET phone = %s WHERE customer_id = "
+    """The customer moves: the street changes (an attribute the Organization model keeps)."""
+    row = pg.execute("UPDATE customers SET street = %s WHERE customer_id = "
                      "(SELECT customer_id FROM customers ORDER BY random() LIMIT 1) RETURNING customer_id",
-                     (f"+34 900 {random.randint(100, 999)} {random.randint(100, 999)}",)).fetchone()
-    print(f"customer  {row[0]} changed its phone")
+                     (f"Calle Nueva {random.randint(1, 200)}",)).fetchone()
+    print(f"customer  {row[0]} moved to a new street")
 
 
 def new_customer(pg):
