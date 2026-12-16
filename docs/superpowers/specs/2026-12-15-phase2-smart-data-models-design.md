@@ -146,7 +146,7 @@ Dropped because the models do not define them: customers' `email`, `phone`, `seg
   | Header | Content |
   |---|---|
   | `quarantine.reason` | `invalid-json` · `unknown-device` · `mapping-failed` · `sdm-invalid` |
-  | `quarantine.errors` | `json.validation.errors` from ValidateJson, or the failing processor's message |
+  | `quarantine.errors` | a fixed description of the reason; only `sdm-invalid` carries the validator's `json.validation.errors` |
   | `quarantine.source` | `iot-http` · `opcua` · `erp` · `inventory` |
   | `quarantine.model` | expected SDM type, when known |
   | `quarantine.entity` | id of the entity that failed, when known (needed for the inventory, below) |
@@ -258,7 +258,8 @@ flow definition is the same for every participant.
   queues, controller services and incremental state, and `setup_flows.py` no longer knows them. It
   removes them by name when it builds the participant groups; nothing else at the root is touched.
 - **Kafka Connect**: the three file sinks are replaced by two (`org-a.curated`, `org-a.cuarentena`).
-  `FileStreamSinkConnector` does not write headers; the quarantine reasons are read with
+  The quarantine file is `<participant>.cuarentena.log`, not `.jsonl`: bodies can be non-JSON, truncated or
+  multi-line. `FileStreamSinkConnector` does not write headers; the quarantine reasons are read with
   `kafka-console-consumer --property print.headers=true`.
 - **Old topics** (`iot.measurements`, `erp.*`, `inventory.stock`) and connectors are deleted; the
   commands go in the docs.
