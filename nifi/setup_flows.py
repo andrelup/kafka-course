@@ -47,9 +47,9 @@ GET_MONGO = "org.apache.nifi.processors.mongodb.GetMongo"
 
 POSTGRES_DRIVER = "/opt/nifi/drivers/postgresql.jar"   # added by nifi/Dockerfile
 
-# Only the product fields the Jolt spec maps are read (category, unitPrice, currency and reorderPoint stay in
-# MongoDB, so they never enter NiFi nor a quarantine body); _id stays excluded
-INVENTORY_PROJECTION = '{"_id": 0, "sku": 1, "name": 1, "stock.warehouse": 1, "stock.quantity": 1, "updatedAt": 1}'
+# The whole product document is read (only _id is excluded): a failing item is quarantined with the document as
+# stored in MongoDB. Jolt 1 emits only the attributes of the model, so curated messages are not affected.
+INVENTORY_PROJECTION = '{"_id": 0}'
 
 # Ids of the controller services every source flow shares, created at the participant group level
 Services = namedtuple("Services", "kafka schemas devices")
@@ -229,8 +229,8 @@ def erp_flow(g: Group, services: Services) -> None:
 def inventory_flow(g: Group, services: Services) -> None:
     """Inventory (MongoDB): a snapshot of the products every 60 s. Jolt 1 turns one product into an array with
     one InventoryItem per stock entry, SplitJson separates them, and each item goes through the common SDM tail
-    on its own. A failing item is quarantined alone: raw.payload is still the projected product document
-    (only the fields INVENTORY_PROJECTION keeps), because the split items inherit the attributes of their parent."""
+    on its own. A failing item is quarantined alone: raw.payload is still the whole product document
+    (as stored in MongoDB, without _id), because the split items inherit the attributes of their parent."""
     quarantine = g.quarantine(services.kafka, 450, 1100, reasons=("mapping-failed", "sdm-invalid"))
     # the participant's database comes from the Parameter Context, so the definition is the same for all
     mongo = g.service("org.apache.nifi.mongodb.MongoDBControllerService", "MongoDB (Inventory)", {
