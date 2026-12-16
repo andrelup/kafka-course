@@ -47,10 +47,6 @@ GET_MONGO = "org.apache.nifi.processors.mongodb.GetMongo"
 
 POSTGRES_DRIVER = "/opt/nifi/drivers/postgresql.jar"   # added by nifi/Dockerfile
 
-# The whole product document is read (only _id is excluded): a failing item is quarantined with the document as
-# stored in MongoDB. Jolt 1 emits only the attributes of the model, so curated messages are not affected.
-INVENTORY_PROJECTION = '{"_id": 0}'
-
 # Ids of the controller services every source flow shares, created at the participant group level
 Services = namedtuple("Services", "kafka schemas devices")
 
@@ -66,15 +62,12 @@ OPCUA_BRANCHES = (
     ("measurement", "DeviceMeasurement", "opcua-measurement.kv.jolt.json"),
 )
 
-# ERP tables (spec 7.1): (table, SDM type, Jolt 1 spec, columns to read); both are read by their max-value
-# column updated_at. Only the columns the Jolt spec maps are read, so the dropped ones (customers' email,
-# phone, segment) never enter NiFi, nor a quarantine body.
+# ERP tables (spec 7.1): (table, SDM type, Jolt 1 spec); both are read by their max-value column updated_at.
+# Every column is read (no "Columns to Return"): a failing row is quarantined complete. Jolt 1 emits only the
+# attributes of the model, so curated messages are not affected.
 ERP_TABLES = (
-    ("customers", "Organization", "erp-customers.kv.jolt.json",
-     "customer_id,name,tax_id,street,city,postal_code,country,created_at,updated_at"),
-    ("work_orders", "ManufacturingMachineOperation", "erp-work-orders.kv.jolt.json",
-     "work_order_id,machine_id,operation_type,description,status,result,planned_start_at,planned_end_at,"
-     "started_at,ended_at,units_planned,units_produced,created_at,updated_at"),
+    ("customers", "Organization", "erp-customers.kv.jolt.json"),
+    ("work_orders", "ManufacturingMachineOperation", "erp-work-orders.kv.jolt.json"),
 )
 
 
@@ -197,12 +190,11 @@ def erp_flow(g: Group, services: Services) -> None:
         "Date Format": "yyyy-MM-dd",
         "Timestamp Format": "yyyy-MM-dd'T'HH:mm:ssxxx",
     })
-    for i, (table, model_type, spec, columns) in enumerate(ERP_TABLES):
+    for i, (table, model_type, spec) in enumerate(ERP_TABLES):
         x = i * 450
         query = g.processor(QUERY_TABLE, f"Read new/changed rows: {table}", x, 0, {
             "Database Connection Pooling Service": dbcp,
             "Table Name": table,
-            "Columns to Return": columns,
             "Maximum-value Columns": "updated_at",
             "Record Writer": writer,
             "Use Avro Logical Types": "true",   # timestamps keep their type, so the writer formats them
@@ -232,7 +224,7 @@ def inventory_flow(g: Group, services: Services) -> None:
     """Inventory (MongoDB): a snapshot of the products every 60 s. Jolt 1 turns one product into an array with
     one InventoryItem per stock entry, SplitJson separates them, and each item goes through the common SDM tail
     on its own. A failing item is quarantined alone: raw.payload is still the whole product document
-    (as stored in MongoDB, without _id), because the split items inherit the attributes of their parent."""
+    (as stored in MongoDB, _id included), because the split items inherit the attributes of their parent."""
     quarantine = g.quarantine(services.kafka, 450, 1100, reasons=("mapping-failed", "sdm-invalid"))
     # the participant's database comes from the Parameter Context, so the definition is the same for all
     mongo = g.service("org.apache.nifi.mongodb.MongoDBControllerService", "MongoDB (Inventory)", {
@@ -244,7 +236,6 @@ def inventory_flow(g: Group, services: Services) -> None:
         "Client Service": mongo,
         "Mongo Database Name": "#{inventory.database}",
         "Mongo Collection Name": "products",
-        "Projection": INVENTORY_PROJECTION,
         "JSON Type": lambda d: allowed(d[key_of(d, "JSON Type")], "standard"),
         "Date Format": "yyyy-MM-dd'T'HH:mm:ssXXX",   # SimpleDateFormat: UTC is written as "Z"
     }, auto_terminate=["original"], schedule="60 sec")

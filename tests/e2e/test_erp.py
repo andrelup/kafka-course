@@ -67,7 +67,7 @@ class ErpTest(unittest.TestCase):
         self.assertEqual(entity["dataProvider"]["value"], PARTICIPANT)
         for dropped in ("email", "phone", "segment"):
             self.assertNotIn(dropped, entity)
-        # the dropped columns are not even read, so they cannot reach a quarantine body either
+        # the whole row is read (quarantine keeps it), but the curated message carries model attributes only
         for private in ("email", "phone", "@test.example", "+34 900 111 222"):
             self.assertNotIn(private, msg.value)
         self.assertEqual(check_entity(entity, participant=PARTICIPANT), [])

@@ -68,9 +68,10 @@ class InventoryTest(unittest.TestCase):
         body = as_json(bad)   # the whole product document, not only the failing item
         self.assertEqual(body["sku"], sku)
         self.assertEqual([s["warehouse"] for s in body["stock"]], ["MAD-01", "BCN-01"])
-        # fields the mapping does not read are kept too: it is the whole document as stored in MongoDB
+        # fields the mapping does not read are kept too: it is the whole document as stored in MongoDB, _id included
         self.assertEqual(body["category"], "test")
         self.assertEqual(body["unitPrice"], 1.5)
+        self.assertIn("_id", body)   # the identifier MongoDB gave the document arrives too
 
     def test_product_without_stock_is_quarantined(self):
         with TopicWatcher(QUARANTINE) as watcher:

@@ -139,9 +139,10 @@ Dropped because the models do not define them: customers' `email`, `phone`, `seg
 ### 7.2 Topics and message contents
 
 - **`<participant>.curated`**: one JSON object per message, the entity in NGSI-LD normalized form (7.5).
-- **`<participant>.cuarentena`**: the message body is the **original input as it entered the flow** (the HTTP
-  body, the row JSON produced by `QueryDatabaseTableRecord` + `SplitJson`, the Mongo document), not the
-  intermediate key-values. Headers (FlowFile attributes matched by the header pattern):
+- **`<participant>.cuarentena`**: the message body is the **complete original input as it arrived**, whatever
+  the source: the HTTP body, the OPC-UA agent payload, the full ERP row (every column, so customers' `email`,
+  `phone` and `segment` are there; fictional data) and the full Mongo document (`_id` included), not the
+  intermediate key-values. Curated output keeps carrying only model attributes. Headers (FlowFile attributes matched by the header pattern):
 
   | Header | Content |
   |---|---|
