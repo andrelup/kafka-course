@@ -113,7 +113,7 @@ Notes worth remembering:
  "dateObserved": {"type": "Property", "value": "2026-12-15T10:52:18+00:00"},
  "pm25": {"type": "Property", "value": 23, "unitCode": "GQ", "observedAt": "2026-12-15T10:52:18+00:00"},
  "no2": {"type": "Property", "value": 41, "unitCode": "GQ", "observedAt": "2026-12-15T10:52:18+00:00"},
- "location": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [-3.73, 40.31]}},
+ "location": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [-3.7038, 40.4168]}},
  "dataProvider": {"type": "Property", "value": "org-a"},
  "source": {"type": "Property", "value": "urn:org-a:iot-http"},
  "@context": ["https://raw.githubusercontent.com/smart-data-models/dataModel.Environment/<pinned sha>/context.jsonld",
@@ -136,8 +136,11 @@ python connect/register_sinks.py          # one file sink per topic (and removes
 
 # simulators: one terminal each; add --participant org-b for the second participant (default org-a)
 python iot_simulator.py --count 5
-python simulators/opcua_server.py         # opc.tcp://127.0.0.1:4840/nebula/line-1/ (org-b: 4841)
+python simulators/opcua_server.py         # opc.tcp://127.0.0.1:4840/org-a/line-1/
 python simulators/opcua_agent.py
+# the OPC-UA server and agent of a participant must use the same --participant, e.g. org-b:
+python simulators/opcua_server.py --participant org-b   # opc.tcp://127.0.0.1:4841/org-b/line-1/
+python simulators/opcua_agent.py --participant org-b    # forwards to NiFi :8092
 python simulators/db_simulator.py --count 5
 
 python sdm/check_curated.py --participant org-a   # curated entities conform to the official SDM?

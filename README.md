@@ -47,6 +47,9 @@ python connect/register_sinks.py          # one file sink per topic
 
 python iot_simulator.py --count 5         # also: simulators/opcua_server.py + opcua_agent.py, db_simulator.py
 python iot_simulator.py --count 5 --participant org-b   # every simulator takes --participant
+# OPC-UA: server and agent need the same participant (org-b: opc.tcp://127.0.0.1:4841/org-b/line-1/)
+python simulators/opcua_server.py --participant org-b
+python simulators/opcua_agent.py --participant org-b
 
 python sdm/check_curated.py --participant org-a         # do the curated entities conform to the SDM?
 docker exec kafka kafka-console-consumer --bootstrap-server localhost:9092 --topic org-a.cuarentena \
