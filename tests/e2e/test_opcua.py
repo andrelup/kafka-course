@@ -98,6 +98,11 @@ class OpcUaTest(unittest.TestCase):
         del payload["DisplayName"]
         self.assert_mapping_failed_once(payload, None)
 
+    def test_missing_object_is_quarantined(self):
+        payload = reading("pressure", 153.9, unique_ts(), "BAR")
+        del payload["Object"]
+        self.assert_mapping_failed_once(payload, None)
+
     def test_non_boolean_running_is_quarantined(self):
         self.assert_mapping_failed_once(reading("running", "N/A", unique_ts()), "ManufacturingMachine")
 

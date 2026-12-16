@@ -143,16 +143,18 @@ def opcua_flow(g: Group, services: Services) -> None:
     entry = g.entry("opcua", 0, 200)
     fields = g.processor(EVALUATE_JSON_PATH, "Read the variable name and value", 0, 500, {
         "Destination": "flowfile-attribute",
+        "+opcua.object": "$.Object",         # the machine name, part of the entity id
         "+opcua.variable": "$.DisplayName",
         "+opcua.running": "$.Value.Value",   # the machine status comes from the running variable
     })
-    # The rules exclude each other (R14): an empty or missing DisplayName matches neither and goes to
-    # unmatched (mapping-failed)
+    # The rules exclude each other (R14): an empty or missing Object or DisplayName matches none and goes
+    # to unmatched (mapping-failed)
+    has_object = "${opcua.object:isEmpty():not()}"
     route = g.processor(ROUTE_ON_ATTRIBUTE, "Route by variable", 0, 650, {
         "Routing Strategy": "Route to Property name",
-        "+machine": "${opcua.variable:equals('running'):and(${opcua.running:equals('true'):or(${opcua.running:equals('false')})})}",
-        "+machine-bad-value": "${opcua.variable:equals('running'):and(${opcua.running:equals('true'):or(${opcua.running:equals('false')}):not()})}",
-        "+measurement": "${opcua.variable:isEmpty():not():and(${opcua.variable:equals('running'):not()})}",
+        "+machine": f"${{opcua.variable:equals('running'):and({has_object}):and(${{opcua.running:equals('true'):or(${{opcua.running:equals('false')}})}})}}",
+        "+machine-bad-value": f"${{opcua.variable:equals('running'):and({has_object}):and(${{opcua.running:equals('true'):or(${{opcua.running:equals('false')}}):not()}})}}",
+        "+measurement": f"${{opcua.variable:isEmpty():not():and(${{opcua.variable:equals('running'):not()}}):and({has_object})}}",
     })
     g.chain(listen, "success", entry)
     g.chain(g.entry_out(entry), "matched", fields, "matched", route)
