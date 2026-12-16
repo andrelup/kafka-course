@@ -5,6 +5,8 @@
     one child group per source flow (FLOWS):
       IoT HTTP      ListenHTTP #{iot.port}/iot, vendor A -> IndoorEnvironmentObserved,
                     vendor B -> AirQualityObserved
+      OPC-UA        ListenHTTP #{opcua.port}/opcua (from the agent), running -> ManufacturingMachine,
+                    other variables -> DeviceMeasurement
 
 Everything that changes between participants (participant id, listening ports, database names,
 topic names) comes from the Parameter Context (#{...}), so the flows are the same for all of them.
@@ -43,6 +45,12 @@ Services = namedtuple("Services", "kafka schemas devices")
 IOT_VENDORS = (
     ("vendor-a", "vendor.a.id", "IndoorEnvironmentObserved", "iot-vendor-a.kv.jolt.json"),
     ("vendor-b", "vendor.b.id", "AirQualityObserved", "iot-vendor-b.kv.jolt.json"),
+)
+
+# OPC-UA variables (spec 7.1): (route relationship, SDM type, Jolt 1 spec)
+OPCUA_BRANCHES = (
+    ("machine", "ManufacturingMachine", "opcua-machine.kv.jolt.json"),
+    ("measurement", "DeviceMeasurement", "opcua-measurement.kv.jolt.json"),
 )
 
 
@@ -100,10 +108,50 @@ def iot_http_flow(g: Group, services: Services) -> None:
         g.connect(to_sdm, quarantine["mapping-failed"], ["failure"])
 
 
+def opcua_flow(g: Group, services: Services) -> None:
+    """OPC-UA machines (JSON from simulators/opcua_agent.py): route on the variable name, Jolt 1 to SDM
+    key-values, then the common SDM tail. There is no device lookup, so no unknown-device reason."""
+    quarantine = g.quarantine(services.kafka, 700, 500, reasons=("invalid-json", "mapping-failed", "sdm-invalid"))
+    listen = g.processor(LISTEN_HTTP, "Receive OPC-UA readings (HTTP)", 0, 0, {
+        "Listening Port": "#{opcua.port}",
+        "Base Path": "opcua",
+    })
+    entry = g.entry("opcua", 0, 200)
+    fields = g.processor(EVALUATE_JSON_PATH, "Read the variable name and value", 0, 500, {
+        "Destination": "flowfile-attribute",
+        "+opcua.variable": "$.DisplayName",
+        "+opcua.running": "$.Value.Value",   # the machine status comes from the running variable
+    })
+    # The rules exclude each other (R14): an empty or missing DisplayName matches neither and goes to
+    # unmatched (mapping-failed)
+    route = g.processor(ROUTE_ON_ATTRIBUTE, "Route by variable", 0, 650, {
+        "Routing Strategy": "Route to Property name",
+        "+machine": "${opcua.variable:equals('running')}",
+        "+measurement": "${opcua.variable:isEmpty():not():and(${opcua.variable:equals('running'):not()})}",
+    })
+    g.chain(listen, "success", entry)
+    g.chain(g.entry_out(entry), "matched", fields, "matched", route)
+    g.connect(g.entry_out(entry), quarantine["invalid-json"], ["unmatched"])   # empty body
+    g.connect(fields, quarantine["invalid-json"], ["failure"])                 # not JSON
+    g.connect(fields, quarantine["mapping-failed"], ["unmatched"])
+    g.connect(route, quarantine["mapping-failed"], ["unmatched"])              # no variable name
+
+    for i, (branch, model_type, spec) in enumerate(OPCUA_BRANCHES):
+        x = i * 450
+        model = g.processor(UPDATE_ATTRIBUTE, f"Expected model: {model_type} ({branch})", x, 800, {
+            "+quarantine.model": model_type,
+        })
+        to_sdm = g.jolt(f"{branch} to {model_type} key-values", spec, x, 950)
+        tail = g.sdm_tail(model_type, services.schemas, services.kafka, quarantine, x, 1100)
+        g.chain(route, branch, model, "success", to_sdm, "success", tail)
+        g.connect(to_sdm, quarantine["mapping-failed"], ["failure"])
+
+
 # Source flows, one child group each: (group name, build function).
 # build(group: Group, services: Services) adds the processors of one source to its child group.
 FLOWS = [
     ("IoT HTTP", iot_http_flow),
+    ("OPC-UA", opcua_flow),
 ]
 
 

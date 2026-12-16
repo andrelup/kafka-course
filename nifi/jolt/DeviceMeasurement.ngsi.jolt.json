@@ -1,0 +1,29 @@
+[
+  {
+    "operation": "shift",
+    "spec": {
+      "id": "id",
+      "type": "type",
+      "refDevice": {
+        "#Relationship": "refDevice.type",
+        "@": "refDevice.object"
+      },
+      "numValue": {
+        "#Property": "numValue.type",
+        "@": "numValue.value",
+        "@(1,unit)": "numValue.unitCode",
+        "@(1,dateObserved)": "numValue.observedAt"
+      },
+      "*": {
+        "#Property": "&1.type",
+        "@": "&1.value"
+      }
+    }
+  },
+  {
+    "operation": "default",
+    "spec": {
+      "@context": ["@@SDM_CONTEXT@@", "https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.8.jsonld"]
+    }
+  }
+]
